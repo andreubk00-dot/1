@@ -8311,6 +8311,7 @@ func _fire_weapon():
     var noise_radius = float(weapon.get("noise", 500.0))
     noise_radius *= _weapon_mod_multiplier(current_weapon_id,"noise_mult",iid)
     _emit_ai_sound(origin,noise_radius,"gunshot",_weapon_sound_signature(weapon))
+    _report_loud_shot(origin,noise_radius)
     _play_weapon_shot_audio(current_weapon_id,weapon,iid)
     _apply_weapon_fire_fx(weapon)
     _eject_casing(origin,aim_direction,shot_dirs.size() > 1)
@@ -9324,6 +9325,50 @@ func _emit_ai_sound(origin,radius,kind = "generic",strength = 1.0,source_enemy =
             _enemy_set_state(enemy,"investigate",5.0)
         else:
             _enemy_set_state(enemy,"suspicious",1.25)
+
+# Three loud shots from the same street can pull a distant group towards
+# that street. Never spawn enemies or give them the survivor's new position.
+var _volley_time = 0.0
+var _volley_start = Vector2.ZERO
+var _volley_count = 0
+var _drift_cooldown = 0.0
+
+func _report_loud_shot(origin:Vector2,radius:float) -> int:
+    if radius < 500.0 or developer_no_aggro or _high_risk_floor_active() or _drift_cooldown > 0.0:
+        return 0
+    if _volley_time <= 0.0 or _volley_start.distance_to(origin) > 120.0:
+        _volley_start = origin
+        _volley_time = 5.0
+        _volley_count = 0
+    _volley_count += 1
+    if _volley_count < 3:
+        return 0
+    _volley_time = 0.0
+    _drift_cooldown = 45.0
+    var drawn = 0
+    var lead = Vector2.ZERO
+    var weather = _sound_weather_multiplier("gunshot")
+    for e in get_tree().get_nodes_in_group("infected"):
+        if e.is_queued_for_deletion() or e.get_meta("spawn_pending",false) or e.get_meta("ai_state","idle") != "idle":
+            continue
+        if drawn > 0 and lead.distance_to(e.global_position) > 220.0:
+            continue
+        var distance = origin.distance_to(e.global_position)
+        var hearing = float(e.get_meta("hearing_radius",260.0))
+        var reach = minf(radius + 200.0,hearing * 2.8) * weather
+        if distance < 360.0 or distance > reach or distance > reach * _sound_occlusion_multiplier(origin,e,"gunshot"):
+            continue
+        if drawn == 0:
+            lead = e.global_position
+        e.set_meta("heard_position",origin)
+        e.set_meta("last_sound_kind","gunshot")
+        _enemy_set_state(e,"investigate",18.0)
+        drawn += 1
+        if drawn == 3:
+            break
+    if drawn > 0 and field_hints != null:
+        field_hints.hint("volley","Частая стрельба слышна издалека. Смените позицию, пока заражённые идут на звук.")
+    return drawn
 
 func _infected_is_calling(enemy) -> bool:
     return is_instance_valid(enemy) and float(enemy.get_meta("call_timer",0.0)) > 0.0
@@ -34306,6 +34351,8 @@ func _set_survival_feedback(text_value,duration = 1.8):
     survival_feedback_time = max(0.1,float(duration))
 
 func _update_survival(delta):
+    _volley_time = maxf(0.0,_volley_time - delta)
+    _drift_cooldown = maxf(0.0,_drift_cooldown - delta)
     var activity_hunger_mult = 1.0
     var activity_thirst_mult = 1.0
 

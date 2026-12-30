@@ -15,8 +15,9 @@ func check(ok: bool, msg: String) -> void:
         fails += 1
         print("FAIL ", msg)
 
-func site_hazards(id: String) -> Array:
+func site_hazards(id: String, kind: String) -> Array:
     var out = []
+    var total = 0
     var poi = game.RegionCatalog.poi_by_id(id)
     var base: Vector2i = poi.get("coord")
     for off in game.PoiCatalog.footprint(id):
@@ -26,9 +27,14 @@ func site_hazards(id: String) -> Array:
         var ch = game.loaded_chunks.get(c)
         if ch == null:
             continue
+        out.clear()
         for n in ch.get_children():
             if n.has_meta("hr_hazard"):
+                total += 1
+                check(n.kind == kind, "%s carries a %s" % [id, n.kind])
                 out.append(n)
+    # Earlier sectors may already have been unloaded. Exercise live nodes only.
+    check(total >= 6, "%s has only %d hazards" % [id, total])
     return out
 
 func tick(hz, seconds: float) -> void:
@@ -45,11 +51,9 @@ func run():
     game.developer_invulnerable = false
     var kinds = {"quarantine_center_12":"gas","reserve_arsenal_bastion":"tripwire","regional_clinical_complex_4":"alarm","underground_object_vector":"steam"}
     for id in kinds:
-        var hz = await site_hazards(id)
-        check(hz.size() >= 6, "%s has only %d hazards" % [id, hz.size()])
-        for h in hz:
-            check(h.kind == kinds[id], "%s carries a %s" % [id, h.kind])
-        if hz.is_empty():
+        var hz = await site_hazards(id, kinds[id])
+        check(hz.size() >= 2, "too few live hazards in " + id)
+        if hz.size() < 2:
             continue
         var h = hz[0]
         game.health = 100.0
