@@ -483,6 +483,7 @@ var shelter_breach_states = {}
 # second shelter-health system.
 var shelter_assault_last_event_ms = -1000000
 var shelter_intruders_active = 0
+var spent_hazards = {}
 var picked_world_items = {}
 var dropped_items = []
 var next_drop_id = 1
@@ -20353,6 +20354,31 @@ func _store_selected_inventory():
 
 
 
+func _leave_item_at(id:String,qty:int,drop_pos:Vector2,instance_id:String = "") -> void:
+    var record = {"drop_id":next_drop_id,"id":id,"qty":qty,"x":drop_pos.x,"y":drop_pos.y}
+    if _item_uses_instance_id(id):
+        record["instance_id"] = instance_id
+    next_drop_id += 1
+    if _high_risk_floor_active():
+        record["floor_poi_id"] = high_risk_floor_poi_id
+        record["floor_index"] = high_risk_floor_index
+    dropped_items.append(record)
+    if _high_risk_floor_active():
+        _spawn_world_item(
+            high_risk_floor_root,
+            high_risk_floor_anchor_chunk,
+            id,
+            qty,
+            drop_pos - high_risk_floor_root.global_position,
+            "",
+            int(record["drop_id"]),
+            str(record.get("instance_id",""))
+        )
+    else:
+        var coord = _world_to_chunk(drop_pos)
+        if loaded_chunks.has(coord):
+            _spawn_world_item(loaded_chunks[coord],coord,id,qty,drop_pos - loaded_chunks[coord].global_position,"",int(record["drop_id"]),str(record.get("instance_id","")))
+
 func _drop_selected_inventory():
     if selected_inventory_index < 0 or selected_inventory_index >= inventory_entries.size():
         return
@@ -20381,32 +20407,10 @@ func _drop_selected_inventory():
     # the same forward clamping rule as the firearm muzzle, so walls cannot be
     # used to throw loot into an inaccessible room.
     var drop_pos = _clamped_player_forward_point(aim_direction,34.0,4.0)
-    var record = {"drop_id":next_drop_id,"id":id,"qty":qty,"x":drop_pos.x,"y":drop_pos.y}
-    if _item_uses_instance_id(id):
-        record["instance_id"] = str(entry.get("instance_id",""))
-    next_drop_id += 1
-    if _high_risk_floor_active():
-        record["floor_poi_id"] = high_risk_floor_poi_id
-        record["floor_index"] = high_risk_floor_index
-    dropped_items.append(record)
+    _leave_item_at(id,qty,drop_pos,str(entry.get("instance_id","")))
     var drop_noise = 50.0 + min(45.0,_entry_total_weight(entry) * 10.0)
     _emit_ai_sound(drop_pos,drop_noise,"drop",1.0)
     _play_world_sfx("item_drop",-13.0,0.028)
-    if _high_risk_floor_active():
-        _spawn_world_item(
-            high_risk_floor_root,
-            high_risk_floor_anchor_chunk,
-            id,
-            qty,
-            drop_pos - high_risk_floor_root.global_position,
-            "",
-            int(record["drop_id"]),
-            str(record.get("instance_id",""))
-        )
-    else:
-        var coord = _world_to_chunk(drop_pos)
-        if loaded_chunks.has(coord):
-            _spawn_world_item(loaded_chunks[coord],coord,id,qty,drop_pos - loaded_chunks[coord].global_position,"",int(record["drop_id"]),str(record.get("instance_id","")))
     reload_feedback = "Выброшено: %s" % str(item_defs.get(id,{}).get("name",id))
     reload_feedback_time = 1.4
     selected_inventory_index = -1
@@ -27089,7 +27093,14 @@ func _dress_high_risk_site(chunk,coord,poi_id:String,cell_offset:Vector2i,cell_d
 const HR_HAZARD_KIND = {"quarantine":"gas","bastion":"tripwire","clinic":"alarm","vector":"steam"}
 
 func _hr_make_hazard(parent,kind:String,pos:Vector2,params:Dictionary = {}):
+    var key = ""
+    if kind in ["tripwire","alarm"]:
+        var area = params.get("floor_key",str(Vector2i(parent.global_position.round())))
+        key = "%s/%s/%s" % [area,kind,Vector2i(pos.round())]
+        if spent_hazards.has(key):
+            return null
     var hz = HrHazard.new()
+    hz.save_key = key
     hz.position = pos.round()
     parent.add_child(hz)
     hz.setup(self,kind,params)
@@ -27153,7 +27164,7 @@ func _place_hr_floor_hazards(root,theme:String,size:Vector2,poi_id:String,floor_
                 break
         if not ok:
             continue
-        var hz = _hr_make_hazard(root,kind,p,{"length":length})
+        _hr_make_hazard(root,kind,p,{"length":length,"floor_key":"%s:%d" % [poi_id,floor_index]})
         keep.append(p)
         made += 1
     root.set_meta("hr_hazards",made)
@@ -40016,6 +40027,7 @@ func _save_state():
         "marauder_memory":marauder_director.serialize_memory() if marauder_director != null else {},
         "story_ether":story_ether.duplicate(true),
         "next_body_id":next_body_id,
+        "spent_hazards":spent_hazards,
         "picked_world_items":picked_world_items,
         "dropped_items":dropped_items,
         "next_drop_id":next_drop_id,
@@ -40282,6 +40294,7 @@ func _load_state():
         marauder_director.restore_memory(marauder_memory_saved)
     if marauder_base != null:
         marauder_base.load_state(marauder_base_saved)
+    spent_hazards = parsed.get("spent_hazards",{})
     picked_world_items = parsed.get("picked_world_items",{})
     dropped_items = parsed.get("dropped_items",[])
     next_drop_id = int(parsed.get("next_drop_id",1))

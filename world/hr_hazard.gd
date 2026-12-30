@@ -14,14 +14,18 @@ extends Node2D
 #            you can creep close enough to switch it off (wire and scrap).
 #   steam    Vector: a vent grate that hisses and spits a warning puff, then
 #            blows scalding steam for a second and a half, over and over.
-# Purely local, regenerated with the sector; spent hazards stay spent while
-# the sector is loaded.
+# Persistent one-shot hazards are keyed by sector or floor and local position.
 
 var game = null
 var kind = "gas"
 var length = 60.0            # tripwire: from the grenade stake along +x
 var radius = 42.0
-var spent = false
+var save_key = ""
+var spent = false:
+	set(value):
+		spent = value
+		if value and save_key != "" and game != null:
+			game.spent_hazards[save_key] = true
 var _t = 0.0
 var _state = "idle"
 var _state_t = 0.0
@@ -34,6 +38,14 @@ var _warn = null
 var _siren_left = 0.0
 var _fuse = -1.0
 var _stepped_over = false
+var _hint_sent = false
+
+const TIPS = {
+	"gas": "Зелёный туман отнимает силы и заражает открытые раны. Обойдите облако.",
+	"tripwire": "{crouch} — крадитесь, чтобы перешагнуть растяжку или безопасно снять её у стойки.",
+	"alarm": "Красный огонёк — датчик. Подкрадитесь ({crouch}) и отключите его с края зоны ({interact}).",
+	"steam": "После шипения из решётки бьёт пар. Дождитесь конца выброса и проходите."
+}
 
 const GAS_DPS = 1.5
 const GAS_STAMINA = 7.0
@@ -134,6 +146,9 @@ func _process(delta: float) -> void:
 	var pp: Vector2 = game.player.global_position
 	if pp.distance_to(global_position) > 700.0:
 		return
+	if not _hint_sent and pp.distance_to(global_position) < 190.0 and game.field_hints != null and game.field_hints.enabled:
+		game.field_hints.hint("hazard_" + kind, TIPS[kind])
+		_hint_sent = true
 	_t += delta
 	_cd = max(0.0, _cd - delta)
 	match kind:
@@ -314,7 +329,11 @@ func _tick_steam(delta: float, pp: Vector2) -> void:
 # ---------------------------------------------------------------- disarm --
 func interaction_label() -> String:
 	if kind == "tripwire":
-		return "СНЯТЬ РАСТЯЖКУ  •  ОСТОРОЖНО"
+		if _fuse >= 0.0:
+			return "ОТОЙДИТЕ!"
+		return "СНЯТЬ РАСТЯЖКУ" if game.is_crouching else "СНЯТЬ • РИСК 35% • ПРИСЯДЬТЕ"
+	if _siren_left > 0.0:
+		return "ТРЕВОГА"
 	return "ОТКЛЮЧИТЬ ДАТЧИК"
 
 func disarm() -> void:
@@ -330,9 +349,7 @@ func disarm() -> void:
 		spent = true
 		if is_instance_valid(_wire):
 			_wire.queue_free()
-		game._grid_add(game.inventory_entries, "wire", 1, game.INV_W, game.INV_H)
-		game._grid_add(game.inventory_entries, "gunpowder", 1, game.INV_W, game.INV_H)
-		game._set_survival_feedback("РАСТЯЖКА СНЯТА  •  +ПРОВОД, +ПОРОХ", 2.0)
+		_salvage("РАСТЯЖКА СНЯТА", "gunpowder")
 		game._play_distance_sfx("hz_click", global_position, -14.0, 200.0, 0.02)
 	elif kind == "alarm":
 		if _siren_left > 0.0:
@@ -340,7 +357,15 @@ func disarm() -> void:
 		spent = true
 		_diode.modulate.a = 0.0
 		_warn.modulate.a = 0.0
-		game._grid_add(game.inventory_entries, "wire", 1, game.INV_W, game.INV_H)
-		game._grid_add(game.inventory_entries, "scrap", 1, game.INV_W, game.INV_H)
-		game._set_survival_feedback("ДАТЧИК ОТКЛЮЧЁН  •  +ПРОВОД, +ЛОМ", 2.0)
+		_salvage("ДАТЧИК ОТКЛЮЧЁН", "scrap")
 	remove_from_group("interactable")
+
+func _salvage(label: String, second: String) -> void:
+	var dropped = false
+	for id in ["wire", second]:
+		var remaining = game._grid_add(game.inventory_entries, id, 1, game.INV_W, game.INV_H)
+		if remaining > 0:
+			game._leave_item_at(id, remaining, game.player.global_position)
+			dropped = true
+	var loot = "ПРОВОД И ПОРОХ" if second == "gunpowder" else "ПРОВОД И ЛОМ"
+	game._set_survival_feedback(label + " • " + ("ПРОВЕРЬТЕ ЗЕМЛЮ" if dropped else loot), 2.0)
