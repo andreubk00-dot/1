@@ -20,7 +20,7 @@ func fresh():
     game.roof_records[0]["chunk_coord"] = Vector2i.ZERO
     game.equipment = {"body":"","head":"","backpack":"","utility":""}
     game.inventory_entries = []
-    game._claim_current_home()
+    game.fixture_platform()
     game.base_objects.append({"id":2,"kind":"stash","x":20.0,"y":0.0})
     game.container_states["base_stash_2"] = {"name":"Домашний ящик","marker":"keep","items":[
         {"id":"water","qty":4,"x":0,"y":0},

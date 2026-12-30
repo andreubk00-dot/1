@@ -348,6 +348,10 @@ func _check_hints() -> void:
     # 1.40: the backpack's own workshop
     if game.has_method("_inventory_count") and game._inventory_count("cloth") >= 2:
         hint("craft", "{craft} — крафт руками: бинт из двух тканей, шина, простое снаряжение. Сложное — на верстаке; свой можно поставить дома ({base_build}).")
+    if not game._has_home() and (seen.has("steps_done") or game._inventory_count("firewood")>0):
+        hint("homestead", "{base_build} — свой дом. На поляне начните с настила. Дрова можно собрать у дерева через «Работы → Рубка».")
+    if game._has_home() and game.homestead!=null and game.homestead.rooms.is_empty():
+        hint("enclose", "Поставьте стены и дверь по краям настила. Когда комната замкнётся, появится крыша.")
     if near != null and near.get_meta("interaction_type", "") == "workbench":
         hint("prep", "Перед вылазкой соберите на верстаке респиратор. В рюкзаке он смягчает действие газа и облака носителя.")
     if not seen.has("glass") and game.snow_cover <= 0.35 and not game._high_risk_floor_active():

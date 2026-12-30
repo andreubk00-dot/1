@@ -16,17 +16,11 @@ func _initialize():
 func run():
     var game = Harness.new()
     root.add_child(game)
-    game.expedition_journal["home"] = {
-        "key":"0:0:building_2","name":"Тестовый дом","chunk":[0,0],
-        "position":[0.0,0.0],"bounds":[-50.0,-50.0,100.0,100.0]
-    }
-    game.roof_records = []
-    game.shelter_breach_states = {
-        "0:0:door:building_2":{"kind":"door","condition":50.0,"reinforced":false},
-        "0:0:window:building_2:0":{"kind":"window","condition":70.0,"reinforced":false},
-        "0:0:window:building_2:1":{"kind":"window","condition":110.0,"reinforced":true},
-        "0:0:door:building_3":{"kind":"door","condition":0.0,"reinforced":false}
-    }
+    game.fixture_platform()
+    var door = Vector3i(0,1,0)
+    game.homestead.edges[door] = {"kind":"door","hp":50.0,"tier":0,"open":false}
+    game.homestead.edges[Vector3i(-1,1,0)] = {"kind":"window","hp":100.0,"tier":0,"open":false}
+    game.homestead.edges[Vector3i(1,0,1)] = {"kind":"window","hp":250.0,"tier":1,"open":false}
     game.base_objects = [
         {"id":7,"kind":"barricade","x":0.0,"y":-45.0,"rot":0.0,"condition":0.0},
         {"id":8,"kind":"barricade","x":200.0,"y":200.0,"rot":0.0,"condition":0.0}
@@ -36,8 +30,8 @@ func run():
     check(records.size() == 4,"home defense must list only this home's door, windows and in-bounds barricades")
     check(str(records[0].get("kind","")) == "door","door must be the first defense row")
     check(abs(float(records[0].get("percent",0.0)) - 50.0) < 0.01,"door row must expose normalized HP")
-    check(str(records[1].get("name","")) == "Окно 1 • южный фасад","window slot must have a stable human-readable name")
-    check(int(round(float(records[2].get("maximum",0.0)))) == 110,"reinforced window must show 110 max HP")
+    check(str(records[1].get("name","")) == "Окно • юг • Дерево","window slot must have a stable human-readable name")
+    check(int(round(float(records[2].get("maximum",0.0)))) == 250,"reinforced window must show 110 max HP")
     check(bool(records[2].get("reinforced",false)),"reinforced state must survive into the defense row")
     check(str(records[2].get("state","")) == "УКРЕПЛЕНО","full reinforced window must be labeled reinforced")
     check(str(records[3].get("kind","")) == "barricade","in-home barricade must be listed")
@@ -47,11 +41,11 @@ func run():
     check(game._home_defense_state(records).find("%") < 0,"overall shelter state must not expose an aggregate HP percentage")
 
     game.base_objects[0]["condition"] = 100.0
-    game.shelter_breach_states["0:0:door:building_2"]["condition"] = 100.0
+    game.homestead.edges[door].hp = 100.0
     var stable = game._home_defense_records()
     check(game._home_defense_state(stable) == "СТАБИЛЬНО","fully intact defense must report stable")
 
-    game.shelter_breach_states["0:0:door:building_2"]["condition"] = 30.0
+    game.homestead.edges[door].hp = 30.0
     var critical = game._home_defense_records()
     check(game._home_defense_state(critical) == "КРИТИЧЕСКОЕ","weak point below 35 percent must report critical without inventing a breach")
 

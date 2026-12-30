@@ -99,7 +99,7 @@ func run() -> void:
     check(bool(rec.get("doctor_debrief_seen",false)),"Mironova talk did not consume one-time debrief")
     check(attitude_after == attitude_before + 6,"Mironova debrief did not grant exactly one personal trust reward")
     obj = main._hud_survival_objective()
-    check(str(obj.get("title","")) == "ЗАКРЕПИТЬ ДОМ","dev12 free-play handoff does not explain route planning requirement when no home exists")
+    check(str(obj.get("title","")) == "ПОСТРОИТЬ ДОМ","dev12 free-play handoff does not explain route planning requirement when no home exists")
     main.expedition_journal["home"] = {"key":"dev12-home","name":"УБЕЖИЩЕ","chunk":[main.current_chunk.x,main.current_chunk.y],"position":[0.0,0.0]}
     obj = main._hud_survival_objective()
     check(str(obj.get("title","")) == "СВОБОДНЫЙ МАРШРУТ","Mironova debrief lost free-play framing once a home exists")

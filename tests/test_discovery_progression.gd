@@ -59,7 +59,7 @@ func run():
     game.roof_records[0]["building_key"] = "0:0:home"
     game.roof_records[0]["building_name"] = "ДОМ"
     game.roof_records[0]["chunk_coord"] = Vector2i.ZERO
-    game._claim_current_home()
+    game.fixture_platform()
     game.base_objects.append({"id":2,"kind":"stash","x":20.0,"y":0.0})
     game.container_states["base_stash_2"] = {"name":"Домашний ящик","items":[]}
     game.expedition_active = true

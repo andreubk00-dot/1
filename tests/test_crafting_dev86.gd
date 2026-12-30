@@ -123,5 +123,9 @@ func run():
     check(game.base_objects.size() == 1, "a saved workbench is thrown away on load")
     # salvage gives the new materials back
     check(game._salvage_outputs("flashlight").has("wire"), "a flashlight gives no wire back")
+    # Let queued crafting sounds finish before tearing down the audio server.
+    await create_timer(1.5).timeout
+    game.queue_free()
+    await frames(4)
     print("CRAFTING dev86: ", checks, " checks, ", failures, " failures")
     quit(1 if failures else 0)

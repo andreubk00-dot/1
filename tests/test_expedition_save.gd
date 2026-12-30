@@ -35,12 +35,12 @@ func run():
     root.add_child(game)
     game.set_process(false)
     game._qa_clear_infected()
-    var home = game.roof_records[0]
-    game.player.global_position = home["rect"].get_center()
-    game.current_chunk = home["chunk_coord"]
+    game._qa_camp()
+    var home = {"rect":game._home_supply_bounds(),"chunk_coord":game._home_chunk()}
+    game.player.global_position = home.rect.get_center()
+    game.current_chunk = home.chunk_coord
     game.expedition_active = false
-    game.expedition_journal = game.ExpeditionJournal.empty_state()
-    check(game._claim_current_home(),"actual building can be claimed")
+    check(game._at_home(),"constructed platform is home")
     game.region_map_selected_chunk = game.current_chunk + Vector2i(2,0)
     game._plan_selected_expedition()
     game.player.global_position += Vector2(200,0)
@@ -196,9 +196,11 @@ func run():
     check(loaded.expedition_journal["last_report"] == game.expedition_journal["last_report"],"disk report must preserve quantities and condition")
     loaded.free()
 
-    # 0.93 home identity remains valid without the new optional bounds/preset.
+    # 0.93 homes keep storage and its map location without retaining ownership.
     var old_093 = data.duplicate(true)
     old_093["save_version"] = 93
+    old_093.erase("homestead")
+    old_093.expedition_journal.home.key="0:5:old_house"
     old_093["expedition_journal"]["schema"] = 1
     old_093["expedition_journal"].erase("supply_preset")
     old_093["expedition_journal"]["home"].erase("bounds")
@@ -208,13 +210,14 @@ func run():
     loaded = Main.new()
     loaded._load_data()
     loaded._load_state()
-    check(loaded._has_home() and loaded.expedition_active,"0.93 migration must retain home and ongoing expedition")
-    check(loaded.expedition_journal["supply_preset"] == 0 and loaded.expedition_journal["home"]["bounds"].is_empty(),"0.93 migration must default optional supply fields")
+    check(not loaded._has_home() and loaded.expedition_active and loaded.map_markers.has("0:5"),"old house becomes a location; keep the ongoing expedition")
+    check(loaded.expedition_journal["supply_preset"] == 0 and loaded.expedition_journal.home.is_empty(),"0.93 migration must default optional supply fields")
     check(same_entries(loaded.container_states["base_stash_1000"]["items"],game.container_states["base_stash_1000"]["items"]),"0.93 migration must retain actual supplies")
     loaded.free()
 
     # Real 0.92 schema: no journal key, save_version still 86.
     data.erase("expedition_journal")
+    data.erase("homestead")
     data["save_version"] = 86
     var file = FileAccess.open(game.SAVE_PATH,FileAccess.WRITE)
     file.store_string(JSON.stringify(data))

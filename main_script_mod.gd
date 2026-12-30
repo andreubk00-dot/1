@@ -748,10 +748,11 @@ var base_object_nodes = {}
 var base_build_open = false
 var base_build_panel = null
 var base_build_status = null
-var base_build_shelter = null
-var base_build_detail = null
-var base_build_tiles = {}
-var base_build_focus = "stash"
+const Homestead = preload("res://world/homestead.gd")
+var homestead = null
+var land_data = {}
+var placement_position = null
+
 var current_zone_id = "central"
 var current_district_id = "old_center"
 var current_poi_id = ""
@@ -813,8 +814,7 @@ var expedition_journal = ExpeditionJournal.empty_state()
 var home_navigation_active = false
 var home_journal_panel = null
 var home_journal_label = null
-var home_claim_button = null
-var home_claim_hint = null
+var build_home_hint = null
 var home_preparation_text = null
 var home_report_text = null
 var home_journal_open = false
@@ -1407,7 +1407,7 @@ func _run_static_self_tests():
         var inventory_art_def = item_defs.get(str(inventory_art_id),{})
         var uses_procedural_strategic_icon = str(inventory_art_def.get("category","")) == "strategic"
         _record_test(
-            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id == "respirator",
+            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id in ["respirator","brick"],
             "Предмет без точной inventory-модели или разрешённой procedural-модели: %s" % inventory_art_id
         )
         if uses_procedural_strategic_icon:
@@ -3180,7 +3180,9 @@ func _ready():
     _create_hover_inspector()
     _create_weapon_mod_ui()
     _create_crafting_ui()
-    _create_base_build_ui()
+    homestead = Homestead.new()
+    homestead.setup(self)
+    homestead.restore(land_data)
     _create_rest_ui()
     _create_region_map_ui()
     _create_world_chronicle_ui()
@@ -3674,49 +3676,27 @@ func _qa_open_high_risk_map():
     region_map_grid.set_zoom(1)
     _region_map_select_chunk(region_map_selected_chunk)
 
-func _qa_open_home_defense():
+func _qa_camp():
     _qa_prepare_visual_state()
-    if roof_records.is_empty():
-        _refresh_chunks(true)
-    if roof_records.is_empty():
-        return
-    var home_rec = roof_records[0]
-    var coord = home_rec.get("chunk_coord",current_chunk)
-    var rect = home_rec.get("rect",Rect2())
-    if not rect.has_area():
-        return
-    expedition_journal["home"] = ExpeditionJournal.home({
-        "key":str(home_rec.get("building_key","")),
-        "name":str(home_rec.get("building_name","Убежище")).replace("\n"," ").left(60),
-        "chunk":[coord.x,coord.y],
-        "position":[rect.get_center().x,rect.get_center().y],
-        "bounds":[rect.position.x,rect.position.y,rect.size.x,rect.size.y]
-    })
-    var home_key = str(expedition_journal["home"].get("key",""))
-    var parts = home_key.split(":")
-    if parts.size() >= 3:
-        var building_id = str(parts[2])
-        var prefix = "%d:%d:" % [coord.x,coord.y]
-        var door_key = prefix + "door:" + building_id
-        if shelter_breach_states.has(door_key):
-            var door_rec = shelter_breach_states[door_key].duplicate(true)
-            door_rec["condition"] = 58.0
-            shelter_breach_states[door_key] = door_rec
-        var window_prefix = prefix + "window:" + building_id + ":"
-        var window_keys = []
-        for raw_key in shelter_breach_states.keys():
-            if str(raw_key).begins_with(window_prefix):
-                window_keys.append(str(raw_key))
-        window_keys.sort()
-        if window_keys.size() > 0:
-            var first = shelter_breach_states[window_keys[0]].duplicate(true)
-            first["condition"] = 18.0
-            shelter_breach_states[window_keys[0]] = first
-        if window_keys.size() > 1:
-            var second = shelter_breach_states[window_keys[1]].duplicate(true)
-            second["reinforced"] = true
-            second["condition"] = 110.0
-            shelter_breach_states[window_keys[1]] = second
+    if homestead.floors.is_empty():
+        _qa_move_to_world_chunk(Vector2i(0,5))
+        var c = Vector2i(0,95)
+        homestead.anchor = c
+        for y in range(-1,2):
+            for x in range(-1,2):
+                homestead._floor(c+Vector2i(x,y))
+        for d in homestead.DIR:
+            for i in range(-1,2):
+                var k = homestead.border(c+d+Vector2i(d.y,d.x)*i,d)
+                var kind = "wall" if i!=0 else ("door" if d==Vector2i.DOWN else "window")
+                homestead.edges[k] = {"kind":kind,"tier":0,"hp":58.0 if kind=="door" else 100.0,"open":false}
+                homestead._edge(k)
+        homestead.recalculate()
+    player.global_position = _home_world_position()
+    return _home_supply_bounds()
+
+func _qa_open_home_defense():
+    var rect = _qa_camp()
     var qa_barricade_id = 980001
     var has_qa_barricade = false
     for base_rec in base_objects:
@@ -3734,24 +3714,7 @@ func _qa_open_home_defense():
     _refresh_home_journal_ui()
 
 func _qa_open_home_supply():
-    _qa_prepare_visual_state()
-    if roof_records.is_empty():
-        _refresh_chunks(true)
-    if roof_records.is_empty() or player == null:
-        return
-    var home_rec = roof_records[0]
-    var coord = home_rec.get("chunk_coord",current_chunk)
-    var rect = home_rec.get("rect",Rect2())
-    if not rect.has_area():
-        return
-    player.global_position = rect.get_center()
-    expedition_journal["home"] = ExpeditionJournal.home({
-        "key":str(home_rec.get("building_key","")),
-        "name":str(home_rec.get("building_name","Убежище")).replace("\n"," ").left(60),
-        "chunk":[coord.x,coord.y],
-        "position":[rect.get_center().x,rect.get_center().y],
-        "bounds":[rect.position.x,rect.position.y,rect.size.x,rect.size.y]
-    })
+    var rect = _qa_camp()
     var stash_id = 981160
     var stash_key = "base_stash_%d" % stash_id
     var stash_pos = rect.get_center() + Vector2(26,0)
@@ -3962,11 +3925,7 @@ func _qa_preview_shelter_assault_dynamics():
     await get_tree().process_frame
     if not is_instance_valid(player):
         return
-    var center = player.global_position
-    expedition_journal["home"] = {
-        "key":"qa:qa:assault","name":"QA shelter","chunk":[current_chunk.x,current_chunk.y],
-        "position":[center.x,center.y],"bounds":[center.x-88.0,center.y-68.0,176.0,136.0]
-    }
+    var center = _qa_camp().get_center()
     var intruder = _spawn_enemy(self,current_chunk,991101,center + Vector2(30,-18))
     if is_instance_valid(intruder):
         intruder.set_meta("ai_state","search")
@@ -3985,6 +3944,11 @@ func _qa_preview_shelter_assault_dynamics():
         hud_interaction_panel.visible = false
 
 func _input(event):
+    if base_build_open and homestead!=null and not get_tree().paused:
+        if event is InputEventKey or (event is InputEventMouseButton and not base_build_panel.get_global_rect().has_point(event.position)):
+            homestead.handle(event)
+            get_viewport().set_input_as_handled()
+        return
     if not inventory_open:
         return
 
@@ -4379,7 +4343,7 @@ func _process(delta):
     var frame_start_position = player.global_position
     var frame_start_velocity = player.velocity
 
-    if inventory_open or trader_open or contract_open or region_map_open or developer_panel_open:
+    if (inventory_open and not base_build_open) or trader_open or contract_open or region_map_open or developer_panel_open:
         move_direction = Vector2.ZERO
         is_sprinting = false
         player.velocity = Vector2.ZERO
@@ -4887,6 +4851,8 @@ func _is_escape(event) -> bool:
 
 
 func _unhandled_input(event):
+    if base_build_open:
+        return
     if player_death_time > 0.0:
         return
     if _developer_tools_available() and event.is_action_pressed("developer_panel"):
@@ -4979,10 +4945,6 @@ func _unhandled_input(event):
             if inventory_open:
                 _close_inventory()
             _open_hand_crafting()
-        return
-    if InputBindings.pressed(event,"dismantle"):
-        if base_build_open:
-            _dismantle_nearest_base_object()
         return
     if InputBindings.pressed(event,"bandage"):
         _quick_bandage()
@@ -5120,6 +5082,7 @@ func _fallback_items():
         "antiseptic":{"name":"Антисептик","short":"АНТИС","w":1,"h":2,"stack":6,"weight":0.28,"category":"medical","use":"antiseptic","color":"#5d879d"},
         "painkillers":{"name":"Обезболивающее","short":"БОЛЬ","w":1,"h":1,"stack":10,"weight":0.05,"category":"medical","use":"painkillers","rig_quick":true,"color":"#8f9693"},
         "antibiotics":{"name":"Антибиотики","short":"АНТИБ","w":1,"h":1,"stack":10,"weight":0.05,"category":"medical","use":"antibiotics","rig_quick":true,"color":"#a8ad9d"},
+        "brick":{"name":"Кирпич","short":"КИРП","w":1,"h":1,"stack":16,"weight":0.8,"category":"material","use":"","color":"#b0654c","hint":"Для усиления стен. Ищите на складах и в промзоне."},
         "firewood":{"name":"Дрова","short":"ДРОВА","w":2,"h":1,"stack":20,"weight":0.65,"category":"material","use":"","color":"#8e5938"},
         "dirty_water":{"name":"Дождевая вода","short":"СЫРАЯ","w":1,"h":2,"stack":20,"weight":0.55,"category":"food","use":"dirty_water","color":"#657a7d"},
         "grain":{"name":"Крупа","short":"КРУПА","w":1,"h":1,"stack":20,"weight":0.24,"category":"food","use":"cook_grain","color":"#a98555"},
@@ -5726,6 +5689,8 @@ func _add_crafting_loot(tables:Dictionary) -> void:
             continue
         for rule in CRAFTING_LOOT[table_id]:
             tables[table_id].append({"id":rule[0],"min":rule[1],"max":rule[2],"chance":rule[3]})
+        if table_id in ["garage","industrial","industrial_secure"]:
+            tables[table_id].append({"id":"brick","min":4,"max":8,"chance":0.4 if table_id=="garage" else 0.65})
 
 func _fallback_recipes():
     var r = {}
@@ -7413,6 +7378,8 @@ func _update_player_visuals(delta):
         var desired = _camera_look_ahead() * 34.0 + Vector2(0,-11)
         # the frame leads where the survivor is heading, a little more at a run
         desired += player.velocity * (0.22 if is_sprinting else 0.14)
+        if base_build_open:
+            desired = Vector2(0,46)
         camera.position = camera.position.lerp(desired,1.0 - exp(-CAMERA_FOLLOW_RATE * delta))
         # a blow jolts the view away from the attacker, settling fast
         camera.offset = camera_kick.round()
@@ -7894,6 +7861,8 @@ func _death_fade_rect():
     return _death_fade
 
 func _begin_player_death():
+    if base_build_open:
+        _close_base_build()
     if player_death_time > 0.0:
         return
     player_death_time = 0.001
@@ -8711,6 +8680,11 @@ func _shutdown_ambience_audio_layer():
     ambience_audio_cache.clear()
 
 func _exit_tree():
+    # Balance outstanding atlas requests when leaving during a sector load.
+    for path in _hr_atlas_pending:
+        if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+            ResourceLoader.load_threaded_get(path)
+    _hr_atlas_pending.clear()
     _shutdown_ambience_audio_layer()
 
 func _ambience_selection():
@@ -12900,7 +12874,7 @@ func _hud_survival_objective():
         return contract_objective
     var slice_record = VerticalSlice.record(faction_state)
     if bool(slice_record.get("completed",false)) and not _has_home():
-        return {"title":"ЗАКРЕПИТЬ ДОМ","sub":"Нужен для планирования маршрутов • исследовать мир можно и без него"}
+        return {"title":"ПОСТРОИТЬ ДОМ","sub":"%s → Настил или исследовать мир" % InputBindings.key("base_build")}
     if not slice_objective.is_empty():
         return slice_objective
     if _at_home():
@@ -13313,6 +13287,12 @@ func _region_map_snapshot():
                     symbol = "danger"
                 pois.append({"coord":coord,"name":str(poi.get("short_name",poi.get("name","ОБЪЕКТ"))),"symbol":symbol})
     var marks = []
+    for i in Homestead.LAND.size():
+        var clearing = (Vector2(Homestead.LAND[i])+Vector2.ONE*Homestead.WIDTH[i]*0.5)*Homestead.STEP
+        var sector = _world_to_chunk(clearing)
+        if cells.has(sector) and not _has_home():
+            cells[sector].tooltip += "\nПоляна • можно построить дом"
+            marks.append({"coord":sector,"kind":"clearing","label":"ПОЛЯНА","offset":clearing/CHUNK_SIZE-Vector2(sector)-Vector2.ONE*0.5})
     for key in map_markers:
         var parts = str(key).split(":")
         var marker = map_markers[key].duplicate(true)
@@ -13343,6 +13323,8 @@ func _region_map_snapshot():
         snapshot["selected"] = region_map_selected_chunk
     if _has_home():
         snapshot["home"] = _home_chunk()
+        if _home_world_position()!=null:
+            snapshot["home_offset"] = _home_world_position()/CHUNK_SIZE - Vector2(_home_chunk()) - Vector2.ONE*0.5
     if dog != null and is_instance_valid(dog) and not dog.dead and dog.mode == "wait":
         var dog_chunk = _world_to_chunk(dog.global_position)
         snapshot["dog"] = {"coord":dog_chunk,"label":"%s ЖДЁТ" % dog.dog_name.to_upper(),
@@ -13468,17 +13450,17 @@ func _refresh_region_map_ui():
         region_map_active_label.text = "%s\n%s\n%s" % [expedition_target_name,status,"Старт: день %d, %02d:%02d" % [expedition_started_day,int(expedition_started_minutes/60.0)%24,int(expedition_started_minutes)%60]]
         region_map_cancel_button.disabled = false
     else:
-        region_map_active_label.text = "Выберите сектор и назначьте цель.\nДом: %s" % str(expedition_journal["home"].get("name","не закреплён"))
+        region_map_active_label.text = "Выберите сектор и назначьте цель.\nДом: %s" % str(expedition_journal["home"].get("name","не построен"))
         if not _has_home():
             if VerticalSlice.active(faction_state):
                 region_map_active_label.text = "Полевой маршрут активен — иди по метке."
             else:
-                region_map_active_label.text = "Нет дома: Дом / журнал. Исследовать мир можно и без плана."
+                region_map_active_label.text = "Поставьте настил (%s). Исследовать мир можно и без плана." % InputBindings.key("base_build")
         region_map_cancel_button.disabled = true
     region_map_plan_button.text = "ОБНОВИТЬ ЦЕЛЬ" if expedition_active else "НАЗНАЧИТЬ ЦЕЛЬ"
     region_map_plan_button.disabled = selected == current_chunk or not _has_home() or selected == _home_chunk()
     if not _has_home():
-        region_map_plan_button.tooltip_text = "Планирование маршрута требует закреплённого дома. Исследовать мир можно и без плана."
+        region_map_plan_button.tooltip_text = "Планирование маршрута требует своего дома. Исследовать мир можно и без плана."
     elif selected == current_chunk:
         region_map_plan_button.tooltip_text = "Выберите другой сектор."
     elif selected == _home_chunk():
@@ -13497,7 +13479,7 @@ func _plan_selected_expedition():
     if region_map_selected_chunk.x >= 900000 or region_map_selected_chunk == current_chunk:
         return
     if not _has_home():
-        _set_survival_feedback("Войдите в здание и закрепите дом: %s → Дом / журнал" % InputBindings.key("region_map"),3.0)
+        _set_survival_feedback("Поставьте настил • %s → Каркас" % InputBindings.key("base_build"),3.0)
         return
     if region_map_selected_chunk == _home_chunk():
         return
@@ -13547,7 +13529,7 @@ func _update_expedition_progress():
             _finish_expedition("returned")
     elif expedition_target_reached and current_chunk == expedition_origin_chunk:
         # Legacy 0.92 active routes had no home identity. Finish their original
-        # route once; new expeditions require a marked building.
+        # route once; new expeditions require a foundation.
         _finish_expedition("returned")
 
 func _finish_expedition(status):
@@ -13578,14 +13560,6 @@ func _finish_expedition(status):
     if region_map_open:
         _refresh_region_map_ui()
 
-# 0.93: an address is a persistent building identity, not the entire chunk.
-func _shelter_record_at_player():
-    if player != null:
-        for rec in roof_records:
-            if str(rec.get("building_key","")) != "" and rec.get("rect",Rect2()).has_point(player.global_position):
-                return rec
-    return {}
-
 func _has_home():
     return not expedition_journal["home"].is_empty()
 
@@ -13596,43 +13570,17 @@ func _home_chunk():
     return Vector2i(int(coord[0]),int(coord[1]))
 
 func _at_home():
-    return _has_home() and str(_shelter_record_at_player().get("building_key","")) == str(expedition_journal["home"]["key"])
+    return _has_home() and homestead != null and homestead.floors.has(homestead.cell(player.global_position))
 
-func _home_claim_reason():
-    if expedition_active:
-        return "Завершите или отмените вылазку перед сменой дома."
-    if _shelter_record_at_player().is_empty():
-        return "Войдите внутрь здания, которое хотите занять."
-    if _at_home():
-        return "Это ваш дом. Отметка не делает здание безопасным."
-    if _rest_danger_nearby():
-        return "Рядом заражённые: сначала проверьте здание."
-    return "Отмечается текущее здание; припасы и постройки не перемещаются."
-
-func _claim_current_home():
-    var rec = _shelter_record_at_player()
-    if expedition_active or rec.is_empty() or _at_home() or _rest_danger_nearby():
-        _set_survival_feedback(_home_claim_reason(),3.0)
-        return false
-    var coord = rec.get("chunk_coord",current_chunk)
-    var center = rec["rect"].get_center()
-    expedition_journal["home"] = ExpeditionJournal.home({
-        "key":str(rec["building_key"]),"name":str(rec.get("building_name","Убежище")).replace("\n"," ").left(60),
-        "chunk":[coord.x,coord.y],"position":[center.x,center.y],
-        "bounds":[rec["rect"].position.x,rec["rect"].position.y,rec["rect"].size.x,rec["rect"].size.y]
-    })
-    home_navigation_active = false
-    _save_state()
-    _set_survival_feedback("Убежище закреплено. На карте: Д",3.0)
-    _refresh_region_map_ui()
-    _refresh_home_journal_ui()
-    return true
+func _build_from_journal():
+    _close_region_map()
+    _open_base_build()
 
 func _home_navigation_text():
     if not _has_home():
         if expedition_active:
             return "Старый маршрут: %d сект." % _expedition_sector_distance(current_chunk,expedition_origin_chunk)
-        return "Дом пока не закреплён"
+        return "Дом пока не построен"
     if _at_home():
         return "Вы внутри своего убежища"
     var dist = _expedition_sector_distance(current_chunk,_home_chunk())
@@ -13645,7 +13593,7 @@ func _home_navigation_text():
         direction += "С" if delta.y < 0.0 else "Ю"
     if abs(delta.x) > abs(delta.y) * 0.45:
         direction += "В" if delta.x > 0.0 else "З"
-    return "Дом: %s • войдите в здание" % direction
+    return "Дом: %s • вернитесь на настил" % direction
 
 func _navigation_target_chunk():
     if expedition_active:
@@ -13656,7 +13604,7 @@ func _navigation_target_chunk():
 
 func _navigate_home():
     if not _has_home():
-        _set_survival_feedback("Сначала закрепите здание: Дом / журнал",2.5)
+        _set_survival_feedback("Сначала постройте настил",2.5)
         return
     if expedition_active:
         expedition_journal["returning"] = true
@@ -13752,7 +13700,7 @@ func _report_items_text(counts):
 func _last_expedition_report_text():
     var report = expedition_journal["last_report"]
     if report.is_empty():
-        return "Пока нет завершённого похода.\n\nЗакрепите дом, выберите цель на карте, выйдите и вернитесь внутрь своего здания.\n\nМожно вернуться раньше: кнопка «К дому». Цель останется невыполненной."
+        return "Пока нет завершённого похода.\n\nПостройте настил, выберите цель на карте и вернитесь на базу.\n\nМожно вернуться раньше: кнопка «К дому». Цель останется невыполненной."
     var status = "ВОЗВРАЩЕНИЕ • цель достигнута" if bool(report["reached"]) else "ВОЗВРАЩЕНИЕ • цель не достигнута"
     if report["status"] == "cancelled":
         status = "ПЛАН ОТМЕНЁН"
@@ -13800,8 +13748,8 @@ func _create_home_journal_ui():
     _hud_make_label(home_journal_panel,Vector2(16,12),Vector2(500,20),"УБЕЖИЩЕ / ЖУРНАЛ ЭКСПЕДИЦИЙ",11,Color(0.92,0.88,0.72))
     home_journal_label = _hud_make_label(home_journal_panel,Vector2(16,42),Vector2(364,30),"",8,Color(0.79,0.82,0.73))
     home_journal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    home_claim_button = _make_button(home_journal_panel,Vector2(400,40),Vector2(184,28),"ЗАКРЕПИТЬ ЗДАНИЕ",_claim_current_home)
-    home_claim_hint = _hud_make_label(home_journal_panel,Vector2(16,76),Vector2(568,14),"",7,Color(0.68,0.70,0.62))
+    _make_button(home_journal_panel,Vector2(400,40),Vector2(184,28),"СТРОИТЕЛЬСТВО",_build_from_journal)
+    build_home_hint = _hud_make_label(home_journal_panel,Vector2(16,76),Vector2(568,14),"",7,Color(0.68,0.70,0.62))
     home_left_heading = _hud_make_label(home_journal_panel,Vector2(16,99),Vector2(274,14),"ПОДГОТОВКА И ВОССТАНОВЛЕНИЕ • СЕЙЧАС",7,Color(0.88,0.72,0.39))
     home_right_heading = _hud_make_label(home_journal_panel,Vector2(310,99),Vector2(274,14),"ПОСЛЕДНИЙ ПОХОД",7,Color(0.88,0.72,0.39))
     home_preparation_text = _home_scroll_text(Vector2(16,118))
@@ -13873,10 +13821,8 @@ func _refresh_home_journal_ui():
         var coord = _home_chunk()
         home_journal_label.text = "ДОМ: %s • %d:%d\n%s" % [str(expedition_journal["home"]["name"]),coord.x,coord.y,_home_navigation_text()]
     else:
-        home_journal_label.text = "Дом не закреплён.\nВойдите в здание и отметьте его как убежище."
-    home_claim_hint.text = _home_claim_reason()
-    home_claim_button.text = "ЭТО ВАШ ДОМ" if _at_home() else ("СМЕНИТЬ ДОМ" if _has_home() else "ЗАКРЕПИТЬ ЗДАНИЕ")
-    home_claim_button.disabled = expedition_active or _at_home() or _shelter_record_at_player().is_empty() or _rest_danger_nearby()
+        home_journal_label.text = "Свой дом • поставьте настил на свободной земле.\nНа карте отмечены лесные поляны."
+    build_home_hint.text = "Настил • %d   Под крышей • %d   Секции • %d" % [homestead.floors.size(),homestead.rooms.size(),homestead.edges.size()] if homestead!=null else ""
     home_supply_preset.visible = home_supply_view
     home_unload_button.visible = home_supply_view
     home_pack_button.visible = home_supply_view
@@ -13920,11 +13866,6 @@ func _refresh_home_journal_ui():
 func _home_supply_bounds():
     if not _has_home():
         return Rect2()
-    for rec in roof_records:
-        if str(rec.get("building_key","")) == str(expedition_journal["home"]["key"]):
-            var rect = rec.get("rect",Rect2())
-            expedition_journal["home"]["bounds"] = [rect.position.x,rect.position.y,rect.size.x,rect.size.y]
-            return rect
     var bounds = expedition_journal["home"].get("bounds",[])
     if typeof(bounds) == TYPE_ARRAY and bounds.size() == 4:
         return Rect2(float(bounds[0]),float(bounds[1]),float(bounds[2]),float(bounds[3]))
@@ -13948,10 +13889,10 @@ func _home_stashes(reachable_only = false):
         return result
     var seen = {}
     for rec in base_objects:
-        if str(rec.get("kind","")) != "stash":
+        if str(rec.get("kind","")) not in ["stash","locker"]:
             continue
         var pos = Vector2(float(rec.get("x",0.0)),float(rec.get("y",0.0)))
-        if not rect.has_point(pos):
+        if not rect.has_point(pos) or (homestead != null and not homestead.floors.has(homestead.cell(pos))):
             continue
         var key = "base_stash_%d" % int(rec.get("id",-1))
         if seen.has(key) or not container_states.has(key):
@@ -14029,51 +13970,8 @@ func _home_defense_records():
     var result = []
     if not _has_home():
         return result
-    var home_key = str(expedition_journal["home"].get("key",""))
-    var key_parts = home_key.split(":")
-    if key_parts.size() < 3:
-        return result
-    var coord = _home_chunk()
-    var building_id = str(key_parts[2])
-    var prefix = "%d:%d:" % [coord.x,coord.y]
-
-    var door_key = prefix + "door:" + building_id
-    if shelter_breach_states.has(door_key):
-        var door_rec = shelter_breach_states.get(door_key,{})
-        if typeof(door_rec) == TYPE_DICTIONARY:
-            var door_condition = clamp(float(door_rec.get("condition",DOOR_MAX_CONDITION)),0.0,DOOR_MAX_CONDITION)
-            var door_percent = door_condition / DOOR_MAX_CONDITION * 100.0
-            result.append({
-                "key":door_key,"kind":"door","name":"Входная дверь • южный фасад",
-                "condition":door_condition,"maximum":DOOR_MAX_CONDITION,"percent":door_percent,
-                "reinforced":false,"state":_home_defense_element_state(door_condition,DOOR_MAX_CONDITION),
-                "sort":"0:0000"
-            })
-
-    var window_rows = []
-    var window_prefix = prefix + "window:" + building_id + ":"
-    for raw_key in shelter_breach_states.keys():
-        var key = str(raw_key)
-        if not key.begins_with(window_prefix):
-            continue
-        var window_rec = shelter_breach_states.get(key,{})
-        if typeof(window_rec) != TYPE_DICTIONARY:
-            continue
-        var reinforced = bool(window_rec.get("reinforced",false))
-        var maximum = _window_condition_max(window_rec)
-        var condition = clamp(float(window_rec.get("condition",maximum)),0.0,maximum)
-        var percent = condition / max(1.0,maximum) * 100.0
-        var parts = key.split(":")
-        var slot = int(parts[4]) if parts.size() > 4 else window_rows.size()
-        window_rows.append({
-            "key":key,"kind":"window","name":"Окно %d • южный фасад" % (slot + 1),
-            "condition":condition,"maximum":maximum,"percent":percent,"reinforced":reinforced,
-            "state":_home_defense_element_state(condition,maximum,reinforced),
-            "sort":"1:%04d" % slot
-        })
-    window_rows.sort_custom(func(a,b): return str(a.get("sort","")) < str(b.get("sort","")))
-    result.append_array(window_rows)
-
+    if homestead != null:
+        result = homestead.report()
     var rect = _home_supply_bounds()
     var barricade_rows = []
     if rect.has_area():
@@ -14101,7 +13999,7 @@ func _home_defense_records():
 
 func _home_defense_state(records = null):
     if not _has_home():
-        return "ДОМ НЕ ЗАКРЕПЛЁН"
+        return "ДОМ НЕ ПОСТРОЕН"
     var rows = _home_defense_records() if records == null else records
     if rows.is_empty():
         return "НЕТ ДАННЫХ"
@@ -14174,7 +14072,7 @@ func _refresh_home_defense_ui():
     if records.is_empty():
         var empty_label = Label.new()
         empty_label.custom_minimum_size = Vector2(540,42)
-        empty_label.text = "Нет данных о точках обороны. Посетите закреплённое убежище, чтобы зарегистрировать двери и окна."
+        empty_label.text = "Нет данных о точках обороны. Установите стены и дверь по краям настила."
         empty_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
         empty_label.add_theme_font_size_override("font_size",8)
         empty_label.add_theme_color_override("font_color",Color(0.70,0.72,0.66))
@@ -14186,7 +14084,7 @@ func _refresh_home_defense_ui():
 func _home_infrastructure_text():
     var rect = _home_supply_bounds()
     if not rect.has_area():
-        return "Нет данных о здании. Посетите закреплённый дом."
+        return "Поставьте первую секцию настила."
     var counts = {}
     var active_heat = 0
     var longest_heat = 0.0
@@ -14203,7 +14101,7 @@ func _home_infrastructure_text():
     for rec in base_objects:
         var kind = str(rec.get("kind",""))
         var pos = Vector2(float(rec.get("x",0.0)),float(rec.get("y",0.0)))
-        var belongs = rect.has_point(pos)
+        var belongs = rect.has_point(pos) and (homestead==null or homestead.floors.has(homestead.cell(pos)))
         if not belongs and kind in ["campfire","rain_collector"]:
             belongs = rect.grow(64.0).has_point(pos) and not _position_is_sheltered(pos)
         if not belongs:
@@ -14227,28 +14125,24 @@ func _home_infrastructure_text():
         var interaction_type = str(node.get_meta("interaction_type",""))
         if interaction_type == "workbench":
             benches += 1
-        elif interaction_type == "door":
-            home_doors += 1
-            var door_condition = clamp(float(node.get_meta("door_condition",DOOR_MAX_CONDITION)),0.0,DOOR_MAX_CONDITION)
-            if door_condition <= 0.01:
-                breached_doors += 1
-            elif door_condition < DOOR_MAX_CONDITION - 0.1:
-                damaged_doors += 1
-        elif interaction_type == "shelter_window":
-            home_windows += 1
-            var window_condition = float(node.get_meta("window_condition",WINDOW_MAX_CONDITION))
-            if bool(node.get_meta("window_reinforced",false)):
-                reinforced_windows += 1
-            if window_condition <= 0.01:
-                broken_windows += 1
-            else:
-                var key = str(node.get_meta("breach_key",""))
-                var window_rec = shelter_breach_states.get(key,{})
-                var window_max = _window_condition_max(window_rec if typeof(window_rec) == TYPE_DICTIONARY else {})
-                if window_condition < window_max - 0.1:
+    if homestead != null:
+        for e in homestead.edges.values():
+            if e.kind in ["door","gate"]:
+                home_doors += 1
+                if e.hp<=0:
+                    breached_doors += 1
+                elif e.hp<homestead.MAX_HP[e.tier]:
+                    damaged_doors += 1
+            if e.kind=="window":
+                home_windows += 1
+                if e.tier>0:
+                    reinforced_windows += 1
+                if e.hp<=0:
+                    broken_windows += 1
+                elif e.hp<homestead.MAX_HP[e.tier]:
                     damaged_windows += 1
     var lines = ["Состояние обороны: %s" % _home_defense_state(),
-        "Ящики: %d • раскладушки: %d" % [int(counts.get("stash",0)),int(counts.get("cot",0))],
+        "Ящики: %d • раскладушки: %d" % [int(counts.get("stash",0))+int(counts.get("locker",0)),int(counts.get("cot",0))],
         "Лампы: %d • источники тепла: %d" % [int(counts.get("lamp",0)),int(counts.get("heater",0))+int(counts.get("campfire",0))],
         "Баррикады: %d • повреждено %d • сломано %d" % [int(counts.get("barricade",0)),damaged_barricades,broken_barricades],
         "Двери: %d • повреждено %d • выбито %d" % [home_doors,damaged_doors,breached_doors],
@@ -14603,7 +14497,7 @@ func _draw_objective_pointer() -> void:
     objective_pointer.draw_colored_polygon(PackedVector2Array([tip,base + side,base - side]),col)
 
 func _home_defense_hint_text() -> String:
-    return "%s — ремонт / укрепление • во время атаки ремонт недоступен" % InputBindings.key("interact")
+    return "%s → Работы • ремонт и усиление секций после зачистки" % InputBindings.key("base_build")
 
 func _quick_slot_keys_text() -> String:
     var names = []
@@ -16623,6 +16517,15 @@ func _make_item_icon(id):
     if item_icon_cache.has(id):
         return item_icon_cache[id]
 
+    if id == "brick":
+        var img_brick = Image.create(18,18,false,Image.FORMAT_RGBA8)
+        img_brick.fill_rect(Rect2i(1,5,16,10),Color("512e26"))
+        img_brick.fill_rect(Rect2i(2,6,14,7),Color("a45239"))
+        img_brick.fill_rect(Rect2i(2,5,14,3),Color("d68b66"))
+        for x in [4,8,12]:
+            img_brick.fill_rect(Rect2i(x,6,2,1),Color("6d3c2b"))
+        item_icon_cache[id] = ImageTexture.create_from_image(img_brick)
+        return item_icon_cache[id]
     if id == "respirator":
         # Twin amber cartridges and a rubber facepiece, mirrored on the centre seam.
         var mask = Image.create(32,16,false,Image.FORMAT_RGBA8)
@@ -20536,7 +20439,9 @@ func _update_interaction_prompt():
     var type = str(target.get_meta("interaction_type",""))
     var name = str(target.get_meta("display_name",""))
 
-    if type == "world_item":
+    if type == "structure":
+        interaction_label.text = homestead.prompt(target)
+    elif type == "world_item":
         interaction_label.text = "ПОДОБРАТЬ  •  %s" % name.to_upper()
     elif type == "container":
         var container_key = str(target.get_meta("container_key",""))
@@ -20608,6 +20513,9 @@ func _update_interaction_prompt():
         var story_id = str(target.get_meta("story_id",""))
         var story_action = "ПЕРЕЧИТАТЬ" if WorldChronicle.story_seen(faction_state,story_id) else "ЧИТАТЬ"
         interaction_label.text = "%s  •  %s" % [story_action,name.to_upper()]
+    elif type == "base_generator":
+        var unit = _base_record(int(target.get_meta("base_id")))
+        interaction_label.text = "ВЫКЛ • ЗАРЯД %d%%" % int(flashlight_battery) if unit.on else ("ВКЛ • ЗАРЯДИТЬ ФОНАРЬ" if unit.fuel>0 else "ГЕНЕРАТОР • 2 ДРОВ")
     elif type == "base_heater":
         interaction_label.text = "ОБОГРЕВАТЕЛЬ"
     elif type == "base_campfire":
@@ -20655,7 +20563,7 @@ func _update_interaction_prompt():
 const INTERACT_REACH = 12.0
 const INTERACT_BODY_RADIUS = 7.0
 const INTERACT_PEOPLE = ["dog","trader","faction_npc","marauder_talk","marauder_captive"]
-const INTERACT_PRIORITY = {"door":5.0,"trader":4.0,"contract_board":4.0,"supply_event_cargo":4.0,
+const INTERACT_PRIORITY = {"structure":4.0,"door":5.0,"trader":4.0,"contract_board":4.0,"supply_event_cargo":4.0,
     "shelter_window":3.0,"story_clue":2.5,"faction_npc":2.0,"workbench":2.0,"container":1.5,
     "base_heater":1.0,"base_campfire":1.0,"base_rain_collector":1.0,"base_lamp":1.0,"base_cot":1.0,"base_barricade":1.0}
 
@@ -20798,7 +20706,9 @@ func _interact():
 
     var type = str(target.get_meta("interaction_type",""))
     _start_interact_gesture(type,target)
-    if type == "world_item":
+    if type == "structure":
+        homestead.use(target)
+    elif type == "world_item":
         _pickup_world_item(target)
     elif type == "container":
         _open_container(str(target.get_meta("container_key","")))
@@ -20832,6 +20742,17 @@ func _interact():
             world_scenes.interact(target)
     elif type == "dog":
         target.care()
+    elif type == "base_generator":
+        var unit = _base_record(int(target.get_meta("base_id")))
+        if not unit.on and unit.fuel<=0:
+            if _inventory_count("firewood")<2:
+                _set_survival_feedback("Нужно 2 дрова для газогенератора",2.0)
+                return
+            _consume_inventory_item("firewood",2)
+            unit.fuel = 60.0
+        unit.on = not unit.on
+        _refresh_base_object_node(unit.id)
+        _set_survival_feedback("Генератор шумит • наденьте фонарь и оставайтесь рядом" if unit.on else "Генератор остановлен",2.5)
     elif type == "base_heater":
         _toggle_base_heater(target)
     elif type == "base_campfire":
@@ -23651,6 +23572,8 @@ func _load_chunk(coord):
         if b.has_meta("dress_doorways"):
             _dress_doorways(b,str(b.get_meta("building_id","")))
 
+    if homestead != null:
+        homestead.register_chunk(chunk)
     _spawn_saved_drops_for_chunk(chunk,coord)
     _spawn_player_bodies_for_chunk(chunk,coord)
     # Static bodies become queryable after the physics server synchronizes.
@@ -24031,6 +23954,9 @@ func _validate_pending_enemy_spawns():
     for chunk in pending:
         _validate_chunk_enemy_spawns(chunk)
 
+func _spawn_on_base(p):
+    return homestead != null and homestead.floors.has(homestead.cell(p))
+
 func _validate_chunk_enemy_spawns(chunk):
     if not is_instance_valid(chunk) or chunk.is_queued_for_deletion():
         return
@@ -24046,7 +23972,7 @@ func _validate_chunk_enemy_spawns(chunk):
             continue
         var origin = enemy.global_position
         query.transform = Transform2D(0,origin + Vector2(0,4))
-        var clear = space.intersect_shape(query,1).is_empty()
+        var clear = space.intersect_shape(query,1).is_empty() and not _spawn_on_base(origin)
         if not clear:
             for radius in range(16,193,16):
                 for direction in range(16):
@@ -24055,7 +23981,7 @@ func _validate_chunk_enemy_spawns(chunk):
                     if not Rect2(12,16,CHUNK_SIZE-24,CHUNK_SIZE-32).has_point(local):
                         continue
                     query.transform = Transform2D(0,candidate + Vector2(0,4))
-                    if space.intersect_shape(query,1).is_empty():
+                    if not _spawn_on_base(candidate) and space.intersect_shape(query,1).is_empty():
                         enemy.global_position = candidate
                         enemy.set_meta("home_position",candidate)
                         clear = true
@@ -33144,6 +33070,8 @@ func _enemy_memory_goal(enemy,state):
 func _breach_node_active(node):
     if not is_instance_valid(node):
         return false
+    if node.has_meta("structure"):
+        return node.hp>0 and not node.opened
     if node.has_meta("door_key"):
         return not bool(node.get_meta("door_open",false)) and float(node.get_meta("door_condition",DOOR_MAX_CONDITION)) > 0.01
     if str(node.get_meta("interaction_type","")) == "shelter_window":
@@ -33155,6 +33083,8 @@ func _breach_node_active(node):
 func _breach_node_strength_ratio(node):
     if not is_instance_valid(node):
         return 1.0
+    if node.has_meta("structure"):
+        return node.hp
     if node.has_meta("door_key"):
         return clamp(float(node.get_meta("door_condition",DOOR_MAX_CONDITION)) / DOOR_MAX_CONDITION,0.0,1.0)
     if str(node.get_meta("interaction_type","")) == "shelter_window":
@@ -33169,6 +33099,8 @@ func _breach_node_strength_ratio(node):
 func _breach_node_open(node):
     if not is_instance_valid(node):
         return false
+    if node.has_meta("structure"):
+        return node.hp<=0 or node.opened
     if node.has_meta("door_key"):
         return bool(node.get_meta("door_open",false)) or float(node.get_meta("door_condition",DOOR_MAX_CONDITION)) <= 0.01
     if str(node.get_meta("interaction_type","")) == "shelter_window":
@@ -33182,12 +33114,14 @@ func _register_shelter_assault_hit(node,_enemy = null,_extra_gain = 0.0):
     # home as recently attacked; no hidden pressure meter changes combat tempo.
     if not is_instance_valid(node):
         return
-    if _defense_point_belongs_home(node):
+    if node.has_meta("structure") or _defense_point_belongs_home(node):
         shelter_assault_last_event_ms = Time.get_ticks_msec()
 
 func _home_rect_contains_enemy(enemy,known_rect = Rect2()):
     if not is_instance_valid(enemy):
         return false
+    if homestead != null:
+        return homestead.floors.has(homestead.cell(enemy.global_position))
     var rect = known_rect if known_rect.has_area() else _home_supply_bounds()
     if not rect.has_area():
         return false
@@ -33205,7 +33139,7 @@ func _defense_point_belongs_home(node):
     return rect.has_area() and rect.grow(28.0).has_point(node.global_position)
 
 func _shelter_intruders_block_repair(node):
-    if not _defense_point_belongs_home(node):
+    if not is_instance_valid(node) or (not _defense_point_belongs_home(node) and not node.has_meta("structure")):
         return false
     if shelter_intruders_active > 0:
         return true
@@ -33226,7 +33160,7 @@ func _update_shelter_assault(_delta):
     # Keep only the information the player actually needs: is somebody inside?
     # Perimeter HP and breach state are already authoritative elsewhere.
     var home_rect = _home_supply_bounds()
-    var player_home = is_instance_valid(player) and home_rect.has_area() and home_rect.has_point(player.global_position)
+    var player_home = is_instance_valid(player) and (_at_home() if homestead!=null else home_rect.has_point(player.global_position))
     var intruders = 0
     for enemy in get_tree().get_nodes_in_group("infected"):
         if not is_instance_valid(enemy):
@@ -33254,6 +33188,8 @@ func _update_shelter_assault(_delta):
 func _collider_breach_node(collider):
     if not is_instance_valid(collider):
         return null
+    if collider.has_meta("structure_body"):
+        return collider.get_parent()
     if collider.has_meta("breachable_door"):
         return collider.get_meta("breachable_door")
     if collider.has_meta("breachable_window"):
@@ -33669,7 +33605,9 @@ func _update_enemies(delta):
             lost_sight = min(lost_sight,1.0)
             if attack_cd <= 0.0:
                 var struck = false
-                if blocked_obstacle.has_meta("door_key"):
+                if blocked_obstacle.has_meta("structure"):
+                    struck = homestead.strike(blocked_obstacle,enemy)
+                elif blocked_obstacle.has_meta("door_key"):
                     struck = _enemy_strike_door(enemy,blocked_obstacle)
                 elif str(blocked_obstacle.get_meta("interaction_type","")) == "shelter_window":
                     struck = _enemy_strike_window(enemy,blocked_obstacle)
@@ -35025,6 +34963,8 @@ func _ambient_temperature_for_time():
 
 
 func _position_is_sheltered(pos):
+    if homestead != null and homestead.rooms.has(homestead.cell(pos)):
+        return true
     if _high_risk_floor_active() and is_instance_valid(high_risk_floor_root):
         var floor_data = HighRiskFloorCatalog.floor(high_risk_floor_poi_id,high_risk_floor_index)
         var floor_size:Vector2 = floor_data.get("size",Vector2(1000,700))
@@ -36836,6 +36776,14 @@ func _update_exterior_atmosphere(delta):
         light.energy = base_energy * (0.12 + night * 0.88)
 
 func _base_build_costs(kind):
+    if kind == "generator":
+        return {"scrap":5,"wire":2,"nails":2}
+    if kind == "locker":
+        return {"firewood":3,"nails":1}
+    if kind == "table":
+        return {"firewood":2}
+    if kind == "chair":
+        return {"firewood":1}
     if kind == "workbench":
         return {"scrap":4,"nails":2,"firewood":2}
     if kind == "stash":
@@ -36855,6 +36803,8 @@ func _base_build_costs(kind):
     return {}
 
 func _base_object_name(kind):
+    if kind in ["generator","locker","table","chair"]:
+        return BASE_BUILD_SHORT[kind]
     if kind == "workbench":
         return "ВЕРСТАК"
     if kind == "stash":
@@ -36906,15 +36856,7 @@ func _sanitize_base_objects():
 
         var kind = str(raw.get("kind",""))
         if (
-            kind != "stash"
-            and kind != "heater"
-            and kind != "campfire"
-            and kind != "rain_collector"
-            and kind != "lamp"
-            and kind != "cot"
-            and kind != "bedroll"
-            and kind != "barricade"
-            and kind != "workbench"
+            kind not in Homestead.FURNITURE and kind != "bedroll"
         ):
             continue
 
@@ -36967,6 +36909,8 @@ func _base_record(base_id):
     return base_objects[index]
 
 func _base_build_position(kind):
+    if base_build_open and placement_position!=null and kind!="bedroll":
+        return placement_position
     var distance = 34.0
     if kind == "lamp":
         distance = 28.0
@@ -37049,13 +36993,28 @@ func _base_build_block_reason(kind):
     if player == null:
         return "Персонаж недоступен."
     var pos = _base_build_position(kind)
-    var sheltered = _player_is_sheltered()
+    if homestead!=null and kind=="barricade":
+        aim_direction = Vector2.DOWN if homestead.axis==1 else Vector2.RIGHT
     var target_sheltered = _position_is_sheltered(pos)
     if kind == "rain_collector":
-        if sheltered or target_sheltered:
+        if target_sheltered:
             return "Дождесборник нужно ставить снаружи, под открытым небом."
-    elif kind != "campfire" and (not sheltered or not target_sheltered):
-        return "Персонаж и место установки должны быть внутри укрытия."
+    elif kind != "campfire" and homestead != null:
+        if not homestead.floors.has(homestead.cell(pos)):
+            return "Поставьте на свой настил"
+        if kind in ["cot","heater"] and not homestead.rooms.has(homestead.cell(pos)):
+            return "Сначала замкните стены с дверью"
+    elif kind != "campfire" and (not _player_is_sheltered() or not target_sheltered):
+        return "Нужен настил."
+    if homestead!=null:
+        if pos.distance_to(player.global_position)>homestead.REACH or pos.distance_to(player.global_position)<16:
+            return "Выберите место рядом с собой"
+        if not homestead._hits(pos,Vector2(24,22),15).is_empty():
+            return "Место занято"
+        if kind in ["campfire","rain_collector"] and not homestead.floors.has(homestead.cell(pos)):
+            var terrain = homestead._terrain(pos,Vector2(12,12))
+            if terrain!="":
+                return terrain
     if not _base_has_costs(kind):
         return "Не хватает материалов: %s" % _base_cost_text(kind)
     if not _base_build_position_clear(pos,kind):
@@ -37121,11 +37080,11 @@ func _spawn_base_object(rec):
     node.add_to_group("base_objects")
     base_root.add_child(node)
 
-    if kind == "stash":
+    if kind in ["stash","locker"]:
         var key = "base_stash_%d" % base_id
         if not container_states.has(key):
             container_states[key] = {
-                "name":"БАЗОВЫЙ ЯЩИК",
+                "name":_base_object_name(kind),
                 "loot_table":"",
                 "items":[]
             }
@@ -37133,10 +37092,26 @@ func _spawn_base_object(rec):
         node.add_to_group("interactable")
         node.set_meta("interaction_type","container")
         node.set_meta("container_key",key)
-        node.set_meta("display_name","Базовый ящик")
+        node.set_meta("display_name",_base_object_name(kind))
         node.set_meta("interaction_radius",72.0)
 
-        _world_prop_sprite("crate",node,Vector2(0,-2),0,0.92)
+        if kind=="locker":
+            _world_prop_sprite("locker",node,Vector2(0,-8),0,0.72)
+        else:
+            _world_prop_sprite("crate",node,Vector2(0,-2),0,0.92)
+
+    elif kind in ["chair","table"]:
+        _world_prop_sprite("chair" if kind=="chair" else "dining_table",node,Vector2(0,-3),0,0.64)
+    elif kind=="generator":
+        _world_prop_sprite("generator",node,Vector2(0,-5),0,0.6)
+        node.add_to_group("interactable")
+        node.set_meta("interaction_type","base_generator")
+        node.set_meta("display_name","Генератор")
+        var led = _rect(Vector2(6,-6),Vector2(3,2),Color("f6c55a"),node)
+        led.name = "Running"
+        var hum = soundscape.attach_loop(node,"generator_loop",-17.0,260.0) if soundscape!=null else null
+        if hum!=null:
+            hum.name = "EngineLoop"
 
     elif kind == "heater":
         node.add_to_group("interactable")
@@ -37264,7 +37239,13 @@ func _refresh_base_object_node(base_id):
     var kind = str(rec.get("kind",""))
     var light = node.get_node_or_null("Light")
 
-    if kind == "heater":
+    if kind=="generator":
+        var running = rec.on and rec.fuel>0
+        node.get_node("Running").visible = running
+        var loop = node.get_node_or_null("EngineLoop")
+        if loop!=null and loop.playing!=running:
+            loop.playing = running
+    elif kind == "heater":
         var active = bool(rec.get("on",false)) and float(rec.get("fuel",0.0)) > 0.0
         if light != null:
             light.enabled = active
@@ -37397,7 +37378,6 @@ func _build_base_object(kind):
         else:
             base_build_status.text = "Построено: %s" % _base_object_name(kind)
 
-    _refresh_base_build_ui()
     return true
 
 func _deploy_bedroll():
@@ -37435,6 +37415,10 @@ func _deploy_bedroll():
 
 
 func _base_refund_for(kind):
+    if kind == "generator":
+        return {"scrap":2,"wire":1}
+    if kind in ["locker","chair","table"]:
+        return {"firewood":1}
     if kind == "workbench":
         return {"scrap":2,"nails":1}
     if kind == "stash":
@@ -37455,7 +37439,7 @@ func _base_refund_for(kind):
         return {"scrap":1}
     return {}
 
-func _dismantle_nearest_base_object():
+func _dismantle_nearest_base_object(chosen = -1):
     if not base_build_open or player == null:
         return false
 
@@ -37466,7 +37450,7 @@ func _dismantle_nearest_base_object():
         var rec = base_objects[i]
         var pos = Vector2(float(rec.get("x",0.0)),float(rec.get("y",0.0)))
         var dist = player.global_position.distance_to(pos)
-        if dist < best_dist and dist <= 72.0:
+        if dist < best_dist and dist <= (145.0 if chosen>=0 else 72.0) and (chosen<0 or int(rec.id)==chosen):
             best_dist = dist
             best_index = i
 
@@ -37479,7 +37463,7 @@ func _dismantle_nearest_base_object():
     var base_id = int(rec.get("id",-1))
     var kind = str(rec.get("kind",""))
 
-    if kind == "stash":
+    if kind in ["stash","locker"]:
         var key = "base_stash_%d" % base_id
         if container_states.has(key):
             var entries = container_states[key].get("items",[])
@@ -37498,7 +37482,7 @@ func _dismantle_nearest_base_object():
 
     inventory_entries = test_entries
 
-    if kind == "stash":
+    if kind in ["stash","locker"]:
         container_states.erase("base_stash_%d" % base_id)
 
     if base_object_nodes.has(base_id):
@@ -37514,7 +37498,6 @@ func _dismantle_nearest_base_object():
     if base_build_status != null:
         base_build_status.text = "Разобрано: %s" % _base_object_name(kind)
 
-    _refresh_base_build_ui()
     return true
 
 func _toggle_base_heater(node):
@@ -37734,6 +37717,19 @@ func _update_base_system(delta):
             base_objects[i] = rec
             continue
 
+        if kind=="generator" and rec.on:
+            var elapsed = minf(rec.fuel,delta)
+            rec.fuel = maxf(0,rec.fuel-elapsed)
+            if player!=null and player.global_position.distance_to(pos)<=116 and equipment.get("utility","")=="flashlight":
+                flashlight_battery = minf(100,flashlight_battery+elapsed*2.0)
+            rec.sound_timer -= elapsed
+            if rec.sound_timer<=0:
+                _emit_ai_sound(pos,240.0,"workbench",1.3)
+                rec.sound_timer=5.0
+            if rec.fuel<=0:
+                rec.on=false
+                _refresh_base_object_node(rec.id)
+            continue
         if kind != "heater" and kind != "campfire":
             continue
         if not bool(rec.get("on",false)):
@@ -38230,187 +38226,7 @@ func _refresh_rest_ui():
 
 
 
-func _create_base_build_ui():
-    var canvas = CanvasLayer.new()
-    canvas.layer = 27
-    canvas.name = "BaseBuildUI"
-    add_child(canvas)
-
-    base_build_panel = Panel.new()
-    # dev85: 58 + 326 ran 24 px off a 360 px screen - the close button was cut
-    base_build_panel.position = Vector2(370,24)
-    base_build_panel.size = Vector2(254,326)
-    canvas.add_child(base_build_panel)
-
-    var style = StyleBoxFlat.new()
-    style.bg_color = Color(0.027,0.032,0.031,0.985)
-    style.border_color = Color(0.43,0.40,0.34,1.0)
-    style.border_width_left = 1
-    style.border_width_top = 1
-    style.border_width_right = 1
-    style.border_width_bottom = 1
-    base_build_panel.add_theme_stylebox_override("panel",style)
-
-    var title = Label.new()
-    title.position = Vector2(12,9)
-    title.text = "СТРОИТЕЛЬСТВО"
-    title.add_theme_font_size_override("font_size",9)
-    title.modulate = Color(0.94,0.90,0.75)
-    base_build_panel.add_child(title)
-
-    # 1.42: under a roof or not - a house, ticked or crossed
-    base_build_shelter = Control.new()
-    base_build_shelter.position = Vector2(206,6)
-    base_build_shelter.size = Vector2(38,18)
-    base_build_panel.add_child(base_build_shelter)
-
-    # a picture per object; hover shows its cost, a click builds it
-    base_build_tiles.clear()
-    var kinds = BASE_BUILD_KINDS
-    for i in range(kinds.size()):
-        var kind = str(kinds[i])
-        var tile = Button.new()
-        tile.name = "BuildTile_" + kind
-        tile.position = Vector2(9 + (i % 4) * 60,32 + int(i / 4) * 62)
-        tile.focus_mode = Control.FOCUS_NONE
-        tile.clip_contents = true
-        tile.tooltip_text = _base_object_name(kind)
-        tile.pressed.connect(_build_base_object.bind(kind))
-        tile.mouse_entered.connect(_focus_base_build_kind.bind(kind))
-        base_build_panel.add_child(tile)
-        tile.size = Vector2(56,58)
-        _ui_icon_rect(tile,"base_" + kind,Vector2(4,2),Vector2(48,40))
-        var name_label = Label.new()
-        name_label.add_theme_font_size_override("font_size",6)
-        name_label.text = BASE_BUILD_SHORT.get(kind,_base_object_name(kind))
-        name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-        name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        tile.add_child(name_label)
-        name_label.position = Vector2(1,44)
-        name_label.size = Vector2(54,10)
-        base_build_tiles[kind] = tile
-
-    base_build_detail = Control.new()
-    base_build_detail.name = "BuildDetail"
-    base_build_detail.position = Vector2(12,160)
-    base_build_detail.size = Vector2(230,82)
-    base_build_panel.add_child(base_build_detail)
-
-    base_build_status = Label.new()
-    base_build_status.add_theme_font_size_override("font_size",7)
-    base_build_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    base_build_status.modulate = Color(0.86,0.80,0.62)
-    base_build_panel.add_child(base_build_status)
-    base_build_status.position = Vector2(12,246)
-    base_build_status.size = Vector2(230,36)
-
-    var keys = Label.new()
-    keys.add_theme_font_size_override("font_size",6)
-    keys.text = "%s — разобрать рядом" % InputBindings.short_key("dismantle") if InputMap.has_action("dismantle") else "X — разобрать рядом"
-    keys.modulate = Color(0.56,0.59,0.56)
-    base_build_panel.add_child(keys)
-    keys.position = Vector2(12,296)
-    keys.size = Vector2(118,12)
-
-    _make_button(base_build_panel,Vector2(136,288),Vector2(104,26),"ЗАКРЫТЬ",_close_base_build)
-
-    base_build_panel.visible = false
-
-
-const BASE_BUILD_KINDS = ["stash","heater","lamp","cot","barricade","campfire","rain_collector","workbench"]
-const BASE_BUILD_SHORT = {"stash":"ЯЩИК","heater":"ОБОГРЕВ","lamp":"ЛАМПА","cot":"КРОВАТЬ","barricade":"БАРРИКАДА","campfire":"КОСТЁР","rain_collector":"ДОЖДЕСБОР","workbench":"ВЕРСТАК"}
-
-func _focus_base_build_kind(kind:String) -> void:
-    base_build_focus = kind
-    _refresh_base_build_detail()
-
-func _base_build_place_ok(kind:String) -> bool:
-    var sheltered = _player_is_sheltered()
-    if kind == "rain_collector":
-        return not sheltered
-    if kind == "campfire":
-        return true
-    return sheltered
-
-func _refresh_base_build_ui():
-    if base_build_panel == null:
-        return
-
-    base_build_panel.visible = base_build_open
-    if not base_build_open or base_build_status == null:
-        return
-    if base_build_shelter != null:
-        for c in base_build_shelter.get_children():
-            base_build_shelter.remove_child(c)
-            c.queue_free()
-        var under = _player_is_sheltered()
-        _ui_icon_rect(base_build_shelter,"house",Vector2(0,0),Vector2(18,18))
-        _ui_icon_rect(base_build_shelter,"check" if under else "cross",Vector2(20,4),Vector2(12,12))
-        base_build_shelter.tooltip_text = "Вы под крышей" if under else "Вы снаружи: дом строят под крышей"
-    for kind in base_build_tiles:
-        var tile = base_build_tiles[kind]
-        var ready = _base_has_costs(kind) and _base_build_place_ok(kind)
-        var focus = kind == base_build_focus
-        var st = _icon_tile_style(Color(0.10,0.09,0.06) if focus else Color(0.035,0.042,0.042),Color(0.86,0.70,0.34) if focus else (Color(0.30,0.52,0.30) if ready else Color(0.18,0.20,0.19)))
-        tile.add_theme_stylebox_override("normal",st)
-        tile.add_theme_stylebox_override("hover",_icon_tile_style(Color(0.07,0.08,0.075),Color(0.60,0.58,0.44)))
-        tile.add_theme_stylebox_override("pressed",st)
-        tile.add_theme_stylebox_override("focus",st)
-        tile.modulate = Color.WHITE if ready or focus else Color(0.70,0.70,0.68)
-    _refresh_base_build_detail()
-
-func _refresh_base_build_detail():
-    if base_build_detail == null:
-        return
-    for c in base_build_detail.get_children():
-        base_build_detail.remove_child(c)
-        c.queue_free()
-    var kind = base_build_focus
-    var name_label = Label.new()
-    name_label.add_theme_font_size_override("font_size",8)
-    name_label.text = _base_object_name(kind)
-    name_label.modulate = Color(0.94,0.90,0.75)
-    base_build_detail.add_child(name_label)
-    name_label.position = Vector2(0,0)
-    name_label.size = Vector2(170,12)
-    # where it stands: under a roof, in the open, anywhere
-    var where = Control.new()
-    where.position = Vector2(196,0)
-    where.size = Vector2(34,16)
-    where.tooltip_text = "Только снаружи" if kind == "rain_collector" else ("Где угодно" if kind == "campfire" else "Только под крышей")
-    base_build_detail.add_child(where)
-    if kind == "campfire":
-        _ui_icon_rect(where,"flame",Vector2(0,0),Vector2(16,16))
-    else:
-        _ui_icon_rect(where,"wind" if kind == "rain_collector" else "house",Vector2(0,0),Vector2(16,16))
-        _ui_icon_rect(where,"check" if _base_build_place_ok(kind) else "cross",Vector2(18,4),Vector2(12,12))
-    # what it costs: a picture of each with have / need
-    var costs = _base_build_costs(kind)
-    var ids = costs.keys()
-    ids.sort()
-    var i = 0
-    for id in ids:
-        var need = int(costs[id])
-        var have = _inventory_count(str(id))
-        var enough = have >= need
-        var cell = Panel.new()
-        cell.tooltip_text = str(item_defs.get(str(id),{}).get("name",id))
-        cell.mouse_filter = Control.MOUSE_FILTER_PASS
-        cell.add_theme_stylebox_override("panel",_icon_tile_style(Color(0.03,0.036,0.036),Color(0.28,0.46,0.28) if enough else Color(0.52,0.22,0.18)))
-        base_build_detail.add_child(cell)
-        cell.position = Vector2(i * 46,18)
-        cell.size = Vector2(42,60)
-        _item_icon_rect(cell,str(id),Vector2(4,4),Vector2(34,36),1.5)
-        var n = Label.new()
-        n.add_theme_font_size_override("font_size",7)
-        n.text = "%d/%d" % [have,need]
-        n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-        n.add_theme_color_override("font_color",Color(0.66,0.90,0.62) if enough else Color(0.95,0.52,0.44))
-        n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-        cell.add_child(n)
-        n.position = Vector2(1,44)
-        n.size = Vector2(40,12)
-        i += 1
+const BASE_BUILD_SHORT = {"generator":"ГЕНЕРАТОР","table":"СТОЛ","chair":"СТУЛ","locker":"ШКАФ","stash":"ЯЩИК","heater":"ОБОГРЕВ","lamp":"ЛАМПА","cot":"КРОВАТЬ","barricade":"БАРРИКАДА","campfire":"КОСТЁР","rain_collector":"ДОЖДЕСБОР","workbench":"ВЕРСТАК"}
 
 func _open_base_build():
     if base_build_open:
@@ -38438,7 +38254,7 @@ func _open_base_build():
     if craft_panel != null:
         craft_panel.visible = false
 
-    _refresh_base_build_ui()
+    homestead.toggle(true)
 
 func _close_base_build():
     if base_build_open:
@@ -38446,8 +38262,9 @@ func _close_base_build():
     base_build_open = false
     inventory_open = false
 
-    if base_build_panel != null:
-        base_build_panel.visible = false
+    if homestead != null:
+        homestead.toggle(false)
+        _save_state()
 
 
 # ------------------------------------------------------------- «ЭФИР» (dev68) --
@@ -40131,6 +39948,7 @@ func _save_state():
         "discovered_pois":discovered_pois,
         "faction_state":faction_state,
         "expedition_journal":expedition_journal,
+        "homestead":homestead.pack() if homestead != null else land_data,
         "expedition_active":expedition_active,
         "expedition_target":[expedition_target_chunk.x,expedition_target_chunk.y],
         "expedition_target_name":expedition_target_name,
@@ -40430,6 +40248,13 @@ func _load_state():
     else:
         expedition_origin_chunk = Vector2i(999999,999999)
     _load_expedition_journal(parsed)
+    land_data = parsed.get("homestead",{})
+    if _has_home() and not str(expedition_journal.home.key).begins_with("camp:"):
+        # Keep the location of legacy storage without claiming a public building.
+        var old_key = _zone_chunk_key(_home_chunk())
+        if not map_markers.has(old_key):
+            map_markers[old_key] = {"kind":"note","label":"Прежние припасы"}
+        expedition_journal.home = {}
     legacy_chunk_zones = parsed.get("legacy_chunk_zones",{})
     legacy_building_layout_chunks = parsed.get("legacy_building_layout_chunks",{})
     defeated = parsed.get("defeated",{})

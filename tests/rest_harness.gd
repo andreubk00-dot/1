@@ -73,3 +73,11 @@ func set_test_weapon_state(id,mag_value,condition_value = 100.0):
     weapon_instance_states[iid] = state
     _sync_legacy_weapon_projection_for_type(id)
     return iid
+
+# A connected 2x2 platform straddling the test origin.
+func fixture_platform():
+    homestead = Homestead.new()
+    homestead.setup(self)
+    homestead.restore({"floors":[[0,0],[-1,0],[0,-1],[-1,-1]],"anchor":[0,0]})
+    homestead.set_process(false)
+    return _has_home()

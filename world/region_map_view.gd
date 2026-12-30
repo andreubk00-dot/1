@@ -102,6 +102,8 @@ func _symbol(pos,kind,color):
     if kind == "home":
         draw_polyline(PackedVector2Array([pos+Vector2(-4,0),pos+Vector2(0,-4),pos+Vector2(4,0)]),color,1.5)
         draw_rect(Rect2(pos+Vector2(-3,0),Vector2(6,4)),color,false,1.3)
+    elif kind == "clearing":
+        draw_rect(Rect2(pos-Vector2(3,3),Vector2(6,6)),Color("50744b"),false,1.5)
     elif kind == "danger":
         draw_polyline(PackedVector2Array([pos+Vector2(0,-5),pos+Vector2(5,4),pos+Vector2(-5,4),pos+Vector2(0,-5)]),color,1.3)
         _text(pos+Vector2(-1.5,3),"!",7,color)
@@ -244,7 +246,7 @@ func _draw():
         _symbol(p,str(poi.get("symbol","cache")),Color("4b5142"))
         _label(p+Vector2(7,-6),str(poi["name"]))
     for mark in data.get("markers",[]):
-        var p = project(mark["coord"])
+        var p = project(mark["coord"]) + Vector2(mark.get("offset",Vector2.ZERO))*s
         if contains_sector(mark["coord"]):
             var color = Color("884632") if mark["kind"] == "danger" else Color("385b66")
             _symbol(p,mark["kind"],color)
@@ -287,7 +289,7 @@ func _draw():
         at.y = clamp(at.y,14.0,size.y - 8.0)
         _label(at,text,color,true)
     if data.has("home"):
-        var p = project(data["home"])
+        var p = project(data["home"])+Vector2(data.get("home_offset",Vector2.ZERO))*s
         _symbol(p,"home",Color("385b66"))
         _label(p+Vector2(7,0),"ДОМ",Color("385b66"),true)
     if data.has("dog") and contains_sector(data["dog"]["coord"]):

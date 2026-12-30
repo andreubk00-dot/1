@@ -21,7 +21,7 @@ func fresh():
     game.roof_records[0]["chunk_coord"] = Vector2i.ZERO
     game.equipment = {"body":"","head":"","backpack":"","utility":""}
     game.inventory_entries = []
-    game._claim_current_home()
+    game.fixture_platform()
     game.base_objects.append({"id":2,"kind":"stash","x":20.0,"y":0.0})
     game.container_states["base_stash_2"] = {"name":"Личный ящик","extra":"preserved","items":[
         {"id":"water","qty":5,"x":0,"y":0},
@@ -43,7 +43,7 @@ func _initialize():
 func run():
     var game = fresh()
     check(game._home_stashes().size() == 1,"only home stash is listed")
-    check(game.expedition_journal["home"]["bounds"].size() == 4,"claim must persist building bounds")
+    check(game.expedition_journal["home"]["bounds"].size() == 4,"platform must persist footprint")
     var before = {}
     for id in ["water","canned_meat","bandage","ammo_9x18"]:
         before[id] = total(game,id)
@@ -143,6 +143,7 @@ func run():
     snapshot["supply_preset"] = 2
     game.expedition_journal = Journal.normalize(snapshot)
     game.roof_records.clear()
+    game.player.position = Vector2(1200,0)
     check(game._home_supply_bounds().has_area() and game._home_stashes().size() == 1,"saved bounds allow stock inspection after chunk unload")
     check(not game._pack_home_supplies(),"cached bounds must never grant physical access")
     check(game.expedition_journal["supply_preset"] == 2,"preset must survive JSON load")

@@ -43,13 +43,13 @@ func run() -> void:
     main.discovered_pois.clear()
 
     var obj = main._hud_survival_objective()
-    check(str(obj.get("title","")) == "ЗАКРЕПИТЬ ДОМ","completed slice without home has no useful sandbox handoff")
+    check(str(obj.get("title","")) == "ПОСТРОИТЬ ДОМ","completed slice without home has no useful sandbox handoff")
     check(str(obj.get("sub","")) .find("исследовать") >= 0,"home handoff wrongly implies exploration is blocked")
 
     main.region_map_selected_chunk = main.current_chunk + Vector2i(1,0)
     main._refresh_region_map_ui()
     check(main.region_map_plan_button.disabled,"map planning should remain disabled before a home is anchored")
-    check(str(main.region_map_plan_button.tooltip_text).find("закреплённого дома") >= 0,"disabled map planning gives the wrong reason")
+    check(str(main.region_map_plan_button.tooltip_text).find("своего дома") >= 0,"disabled map planning gives the wrong reason")
     check(str(main.region_map_active_label.text).find("Исследовать мир можно") >= 0,"map does not explain that free exploration still works")
 
     main.FactionEconomy.add_reputation(main.faction_state,"lazaret",16)
