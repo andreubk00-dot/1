@@ -1407,7 +1407,7 @@ func _run_static_self_tests():
         var inventory_art_def = item_defs.get(str(inventory_art_id),{})
         var uses_procedural_strategic_icon = str(inventory_art_def.get("category","")) == "strategic"
         _record_test(
-            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id in ["respirator","brick"],
+            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id in ["respirator","brick","hinges","bars","chime"],
             "Предмет без точной inventory-модели или разрешённой procedural-модели: %s" % inventory_art_id
         )
         if uses_procedural_strategic_icon:
@@ -5082,6 +5082,9 @@ func _fallback_items():
         "antiseptic":{"name":"Антисептик","short":"АНТИС","w":1,"h":2,"stack":6,"weight":0.28,"category":"medical","use":"antiseptic","color":"#5d879d"},
         "painkillers":{"name":"Обезболивающее","short":"БОЛЬ","w":1,"h":1,"stack":10,"weight":0.05,"category":"medical","use":"painkillers","rig_quick":true,"color":"#8f9693"},
         "antibiotics":{"name":"Антибиотики","short":"АНТИБ","w":1,"h":1,"stack":10,"weight":0.05,"category":"medical","use":"antibiotics","rig_quick":true,"color":"#a8ad9d"},
+        "hinges":{"name":"Петли","short":"ПЕТЛ","w":1,"h":1,"stack":8,"weight":0.55,"category":"material","use":"","color":"#9d9682","hint":"Для стальной двери. Строительство → Двор."},
+        "bars":{"name":"Решётка","short":"РЕШ","w":1,"h":1,"stack":4,"weight":1.8,"category":"material","use":"","color":"#819699","hint":"Для укреплённого окна. Строительство → Двор."},
+        "chime":{"name":"Подвеска","short":"ЗВОН","w":1,"h":1,"stack":8,"weight":0.35,"category":"material","use":"","color":"#c89a56","hint":"Для сигнального забора. Звенит при ударе и выдаёт направление атаки."},
         "brick":{"name":"Кирпич","short":"КИРП","w":1,"h":1,"stack":16,"weight":0.8,"category":"material","use":"","color":"#b0654c","hint":"Для усиления стен. Ищите на складах и в промзоне."},
         "firewood":{"name":"Дрова","short":"ДРОВА","w":2,"h":1,"stack":20,"weight":0.65,"category":"material","use":"","color":"#8e5938"},
         "dirty_water":{"name":"Дождевая вода","short":"СЫРАЯ","w":1,"h":2,"stack":20,"weight":0.55,"category":"food","use":"dirty_water","color":"#657a7d"},
@@ -5650,7 +5653,7 @@ func _fallback_loot():
 # workbench - the start yard's, an industrial yard's, a site's or one built at
 # home), with what (tools: not used up), from what knowledge (schematic: found
 # in the world and read; basic recipes need none), and under which heading.
-const CRAFT_GROUPS = ["МЕДИЦИНА","СНАРЯЖЕНИЕ","ИНСТРУМЕНТЫ","ОРУЖИЕ","ПАТРОНЫ"]
+const CRAFT_GROUPS = ["МЕДИЦИНА","СТРОЙКА","СНАРЯЖЕНИЕ","ИНСТРУМЕНТЫ","ОРУЖИЕ","ПАТРОНЫ"]
 const SCHEMATIC_NAMES = {"gunsmith":"Записи оружейника","tailor":"Выкройки снаряжения","medic":"Справочник фельдшера","tech":"Схемы техника","reload":"Справочник снаряжения патронов"}
 const SCHEMATIC_ITEMS = {"gunsmith":"sch_gunsmith","tailor":"sch_tailor","medic":"sch_medic","tech":"sch_tech","reload":"sch_reload"}
 
@@ -5701,6 +5704,11 @@ func _fallback_recipes():
     _recipe(r,"antiseptic","Антисептик из спирта","МЕДИЦИНА","hand",{"alcohol":1},"antiseptic")
     _recipe(r,"sterile_from_alcohol","Стерильная повязка (спирт)","МЕДИЦИНА","hand",{"bandage":1,"alcohol":1},"sterile_bandage",1,[],"medic")
     _recipe(r,"trauma_kit","Травматологический набор","МЕДИЦИНА","bench",{"sterile_bandage":2,"splint":1,"antiseptic":1,"tape":1},"trauma_kit",1,[],"medic")
+    _recipe(r,"fasteners","Крепёж (3 шт.)","СТРОЙКА","bench",{"scrap":1},"nails",3)
+    _recipe(r,"draw_wire","Провод (2 шт.)","СТРОЙКА","bench",{"scrap":1},"wire",2,["tool_kit"])
+    _recipe(r,"hinges","Петли для стальной двери","СТРОЙКА","bench",{"scrap":2,"nails":2},"hinges")
+    _recipe(r,"bars","Оконная решётка","СТРОЙКА","bench",{"scrap":4,"wire":1},"bars")
+    _recipe(r,"chime","Подвеска для сигнального забора","СТРОЙКА","hand",{"scrap":1,"wire":1},"chime")
     # gear and clothing
     _recipe(r,"field_backpack","Полевой рюкзак","СНАРЯЖЕНИЕ","bench",{"cloth":4,"tape":2,"scrap":1},"field_backpack")
     _recipe(r,"wool_hat","Шерстяная шапка","СНАРЯЖЕНИЕ","hand",{"cloth":2},"wool_hat",1,[],"tailor")
@@ -11800,6 +11808,7 @@ func _open_crafting():
         craft_panel.visible = true
 
     _clear_inventory_drag()
+    _refresh_inventory_ui()
     _rebuild_crafting_ui()
     _rebuild_salvage_ui()
     _refresh_workbench_mode()
@@ -11876,6 +11885,8 @@ func _craft_selected_recipe():
         return
 
     inventory_entries = test
+    selected_inventory_index = -1
+    _refresh_inventory_ui()
     _play_ui_sfx("confirm")
 
     # by hand it is a rustle, at the bench it is hammering
@@ -13925,11 +13936,12 @@ func _home_supply_groups():
 func _home_defense_side(pos,rect):
     if not rect.has_area():
         return ""
+    # Signed distances also give the correct side outside the platform.
     var distances = {
-        "север":abs(pos.y - rect.position.y),
-        "юг":abs(pos.y - rect.end.y),
-        "запад":abs(pos.x - rect.position.x),
-        "восток":abs(pos.x - rect.end.x)
+        "север":pos.y - rect.position.y,
+        "юг":rect.end.y - pos.y,
+        "запад":pos.x - rect.position.x,
+        "восток":rect.end.x - pos.x
     }
     var best = "север"
     var best_distance = INF
@@ -14127,13 +14139,13 @@ func _home_infrastructure_text():
             benches += 1
     if homestead != null:
         for e in homestead.edges.values():
-            if e.kind in ["door","gate"]:
+            if e.kind in Homestead.ENTRIES:
                 home_doors += 1
                 if e.hp<=0:
                     breached_doors += 1
                 elif e.hp<homestead.MAX_HP[e.tier]:
                     damaged_doors += 1
-            if e.kind=="window":
+            if e.kind in ["window","grille"]:
                 home_windows += 1
                 if e.tier>0:
                     reinforced_windows += 1
@@ -16517,6 +16529,32 @@ func _make_item_icon(id):
     if item_icon_cache.has(id):
         return item_icon_cache[id]
 
+    if id in ["hinges","bars","chime"]:
+        var part = Image.create(18,18,false,Image.FORMAT_RGBA8)
+        var steel = Color("98afb2")
+        var shadow = Color("344347")
+        if id=="bars":
+            part.fill_rect(Rect2i(1,2,16,14),shadow)
+            for x in range(2,17,4):
+                part.fill_rect(Rect2i(x,2,2,14),steel)
+            for y in [3,13]:
+                part.fill_rect(Rect2i(1,y,16,1),Color("d4d7c6"))
+        elif id=="hinges":
+            for y in [2,10]:
+                part.fill_rect(Rect2i(2,y,14,6),Color("a29676"))
+                part.fill_rect(Rect2i(8,y-1,2,8),steel)
+                for x in [4,12]:
+                    part.fill_rect(Rect2i(x,y+2,2,2),shadow)
+        else:
+            part.fill_rect(Rect2i(1,2,16,1),steel)
+            for x in [2,7,12]:
+                var y = 8 if x==7 else 5
+                part.fill_rect(Rect2i(x+1,3,1,y),steel)
+                part.fill_rect(Rect2i(x,y,4,7),Color("c48642"))
+                part.fill_rect(Rect2i(x,y,4,2),Color("ffdb83"))
+                part.fill_rect(Rect2i(x+1,y+7,2,1),steel)
+        item_icon_cache[id] = ImageTexture.create_from_image(part)
+        return item_icon_cache[id]
     if id == "brick":
         var img_brick = Image.create(18,18,false,Image.FORMAT_RGBA8)
         img_brick.fill_rect(Rect2i(1,5,16,10),Color("512e26"))

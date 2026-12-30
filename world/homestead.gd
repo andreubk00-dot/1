@@ -5,14 +5,33 @@ const STEP = 48
 const LAND = [Vector2i(-4,91),Vector2i(11,107),Vector2i(90,-99)]
 const WIDTH = [9,10,9]
 const DIR = [Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN]
-const PARTS = ["floor","wall","window","door","fence","gate"]
+const FRAME = ["floor","wall","window","door","fence","gate"]
+const EXTRA = ["paving","palisade","signal","steel_door","grille","masonry"]
+const PARTS = FRAME + EXTRA
+const FLOORS = ["floor","paving"]
+const OUTDOOR = ["fence","gate","palisade","signal"]
+const DOORS = ["door","steel_door"]
+const ENTRIES = DOORS + ["gate"]
+const START_LEVEL = {"palisade":1,"steel_door":2,"grille":2,"masonry":3}
+const DESCRIPTION = {
+    "paving":"Кирпичный пол • продолжает настил",
+    "palisade":"Ограда • 250 прочности • без крыши",
+    "signal":"При ударе укажет сторону атаки • шум привлечёт заражённых",
+    "steel_door":"Вход • 500 прочности",
+    "grille":"Окно с решёткой • 500 прочности",
+    "masonry":"Кирпичная стена • 900 прочности"}
 const INTERIOR = ["stash","locker","cot","table","chair","lamp"]
 const EQUIPMENT = ["workbench","generator","heater","campfire","rain_collector","barricade"]
 const FURNITURE = INTERIOR + EQUIPMENT
 const ACTIONS = ["wood","repair","upgrade","remove"]
-const TITLE = {"floor":"Настил","wall":"Стена","window":"Окно","door":"Дверь","fence":"Забор","gate":"Ворота",
+const TABS = [FRAME,INTERIOR,EQUIPMENT,ACTIONS,EXTRA]
+const TITLE = {"paving":"Мостовая","palisade":"Частокол","signal":"Сигн. забор","steel_door":"Стальн. дверь","grille":"Окно с решёткой","masonry":"Кладка",
+    "floor":"Настил","wall":"Стена","window":"Окно","door":"Дверь","fence":"Забор","gate":"Ворота",
     "wood":"Рубка","repair":"Ремонт","upgrade":"Усилить","remove":"Разбор"}
-const PRICE = {"floor":{"firewood":1},"wall":{"firewood":2},"door":{"firewood":2,"scrap":1},
+const PRICE = {"paving":{"brick":2},"palisade":{"firewood":3,"nails":1},
+    "signal":{"firewood":1,"chime":1},"steel_door":{"hinges":1,"scrap":4},
+    "grille":{"bars":1,"firewood":1},"masonry":{"brick":8,"scrap":1},
+    "floor":{"firewood":1},"wall":{"firewood":2},"door":{"firewood":2,"scrap":1},
     "window":{"firewood":1,"scrap":1},"fence":{"firewood":1},"gate":{"firewood":2,"nails":1}}
 const LEVEL = ["Дерево","Каркас","Сталь","Кирпич"]
 const MAX_HP = [100,250,500,900]
@@ -101,7 +120,7 @@ func register_chunk(ch):
 func pack():
     var data = {"floors":[],"edges":[],"cuts":cut.keys(),"anchor":[anchor.x,anchor.y]}
     for c in floors:
-        data.floors.append([c.x,c.y])
+        data.floors.append([c.x,c.y] if floor_nodes[c].kind=="floor" else [c.x,c.y,"paving"])
     for k in edges:
         var e = edges[k]
         data.edges.append([k.x,k.y,k.z,e.kind,e.tier,e.hp,e.open])
@@ -111,27 +130,27 @@ func restore(data):
     if not data is Dictionary:
         data = {}
     for pair in data.get("floors",[]):
-        if pair is Array and pair.size()==2:
+        if pair is Array and pair.size() in [2,3]:
             var c = Vector2i(int(pair[0]),int(pair[1]))
             if not floors.has(c):
-                _floor(c)
+                _floor(c,"paving" if pair.size()==3 and pair[2]=="paving" else "floor")
     var a = data.get("anchor",[])
     if a is Array and a.size()==2:
         anchor = Vector2i(int(a[0]),int(a[1]))
     for row in data.get("edges",[]):
-        if not row is Array or row.size()!=7 or row[3] not in PARTS or row[3]=="floor":
+        if not row is Array or row.size()!=7 or row[3] not in PARTS or row[3] in FLOORS:
             continue
         var k = Vector3i(int(row[0]),int(row[1]),int(row[2]))
         var tier = clampi(int(row[4]),0,3)
-        edges[k] = {"kind":row[3],"tier":tier,"hp":clampf(float(row[5]),0,MAX_HP[tier]),"open":bool(row[6]) and row[3] in ["door","gate"]}
+        edges[k] = {"kind":row[3],"tier":tier,"hp":clampf(float(row[5]),0,MAX_HP[tier]),"open":bool(row[6]) and row[3] in ENTRIES}
         _edge(k)
     for key in data.get("cuts",[]):
         cut[str(key)] = true
     recalculate()
 
-func _floor(c):
+func _floor(c,kind="floor"):
     var n = Art.new()
-    n.kind = "floor"
+    n.kind = kind
     n.seed_id = hash(c)%997
     n.position = center(c)
     n.z_index = -2
@@ -162,7 +181,7 @@ func _edge(k):
     n.hp = e.hp / float(MAX_HP[e.tier])
     n.opened = e.open
     n.get_node("Solid").collision_layer = 0 if e.open or e.hp <= 0 else game.LAYER_WORLD
-    var usable = e.kind in ["door","gate"] or n.hp < 1.0
+    var usable = e.kind in ENTRIES or n.hp < 1.0
     if usable and not n.is_in_group("interactable"):
         n.add_to_group("interactable")
         n.set_meta("interaction_type","structure")
@@ -186,8 +205,8 @@ func recalculate():
             group.append(c)
             for d in DIR:
                 var e = edges.get(border(c,d))
-                if e != null and e.hp>0 and e.kind not in ["fence","gate"]:
-                    has_door = has_door or e.kind=="door"
+                if e != null and e.hp>0 and e.kind not in OUTDOOR:
+                    has_door = has_door or e.kind in DOORS
                     continue
                 var next = c+d
                 if not floors.has(next):
@@ -333,7 +352,7 @@ func _reason(t):
         if game._shelter_intruders_block_repair(edge_nodes[k]):
             return "Заражённые внутри"
         return ""
-    if kind=="floor":
+    if kind in FLOORS:
         if floors.is_empty() and game.expedition_active:
             return "Завершите вылазку"
         if floors.has(c):
@@ -354,7 +373,7 @@ func _reason(t):
     else:
         if edges.has(k):
             return "Край уже занят"
-        if kind in ["fence","gate"]:
+        if kind in OUTDOOR:
             if not _near_floor(p):
                 return "Ограда только рядом с базой"
         elif not floors.has(sides(k)[0]) and not floors.has(sides(k)[1]):
@@ -397,7 +416,7 @@ func inspect(pointer,kind):
                 t.tree = tree
                 t.pos = tree.global_position
         t.label = "Топор • 6 дров" if _axe() else "Собрать ветки • +1"
-    elif kind!="floor":
+    elif kind not in FLOORS:
         if kind=="remove":
             for rec in game.base_objects:
                 var pos = Vector2(rec.x,rec.y)
@@ -479,26 +498,28 @@ func place(pointer,kind):
         else:
             cut["twigs"+tree_key(t.tree)] = true
             _give("firewood",1)
-    elif kind=="floor":
+    elif kind in FLOORS:
         if floors.is_empty():
             anchor = c
             _notice("Дом отмечен на карте • замкните стены с дверью")
-        _floor(c)
+        _floor(c,kind)
     elif kind in PARTS:
-        edges[k] = {"kind":kind,"tier":0,"hp":100.0,"open":false}
+        var level = START_LEVEL.get(kind,0)
+        edges[k] = {"kind":kind,"tier":level,"hp":float(MAX_HP[level]),"open":false}
         _edge(k)
     elif kind=="remove":
         if edges.has(k):
             if edges[k].hp>0:
-                _give("firewood",1)
+                _give({"masonry":"brick","steel_door":"scrap","grille":"scrap"}.get(edges[k].kind,"firewood"),1)
             edge_nodes[k].free()
             edge_nodes.erase(k)
             edges.erase(k)
         else:
+            var material = "brick" if floor_nodes[c].kind=="paving" else "firewood"
             floor_nodes[c].free()
             floor_nodes.erase(c)
             floors.erase(c)
-            _give("firewood",1)
+            _give(material,1)
     else:
         var e = edges[k]
         if kind=="upgrade":
@@ -516,14 +537,14 @@ func place(pointer,kind):
 func prompt(n):
     if n.hp<=0:
         return "ПРОЛОМ • РЕМОНТ В СТРОИТЕЛЬСТВЕ"
-    if n.kind in ["door","gate"]:
+    if n.kind in ENTRIES:
         return ("ЗАКРЫТЬ" if n.opened else "ОТКРЫТЬ")+" • "+TITLE[n.kind].to_upper()
     return "%s • %d%% • РЕМОНТ" % [TITLE[n.kind].to_upper(),n.hp*100]
 
 func use(n):
     var k = n.get_meta("structure")
     var e = edges[k]
-    if e.hp<=0 or e.kind not in ["door","gate"]:
+    if e.hp<=0 or e.kind not in ENTRIES:
         game._open_base_build()
         select("repair")
         return
@@ -546,6 +567,12 @@ func strike(n,enemy):
     n.set_meta("breach_attack_dir",(enemy.global_position-n.position).normalized())
     game._register_shelter_assault_hit(n,enemy)
     game._play_distance_sfx("melee_hit",n.position,-11.0,360.0,0.08)
+    if e.kind=="signal" and Time.get_ticks_msec() >= n.get_meta("next_ring",0):
+        n.set_meta("next_ring",Time.get_ticks_msec()+5000)
+        game._emit_ai_sound(n.position,320.0,"workbench",1.0)
+        if n.position.distance_to(game.player.global_position)<600:
+            game._play_ui_sfx("confirm")
+            game._set_survival_feedback("ТРЕВОГА • "+game._home_defense_side(n.position,game._home_supply_bounds()).to_upper(),2.5)
     if e.hp==0:
         recalculate()
         if n.position.distance_to(game.player.global_position)<600:
@@ -566,13 +593,13 @@ func _make_ui():
     style.border_color = Color("88704b")
     style.set_border_width_all(1)
     panel.add_theme_stylebox_override("panel",style)
-    for i in 4:
-        var b = game._make_button(panel,Vector2(7+i*68,5),Vector2(65,19),["КАРКАС","МЕБЕЛЬ","ТЕХНИКА","РАБОТЫ"][i],_tab.bind(i))
+    for i in TABS.size():
+        var b = game._make_button(panel,Vector2(7+i*56,5),Vector2(54,19),["КАРКАС","МЕБЕЛЬ","ТЕХНИКА","РАБОТЫ","ДВОР"][i],_tab.bind(i))
         b.focus_mode = Control.FOCUS_NONE
         tab_buttons.append(b)
     var x = game._make_button(panel,Vector2(591,5),Vector2(26,19),"×",game._close_base_build)
     x.focus_mode = Control.FOCUS_NONE
-    line = game._hud_make_label(panel,Vector2(280,9),Vector2(304,12),"",7,Color("d9d3bb"))
+    line = game._hud_make_label(panel,Vector2(290,9),Vector2(294,12),"",7,Color("d9d3bb"))
     detail = game._hud_make_label(panel,Vector2(10,62),Vector2(603,18),"",8,Color("dcc493"))
     for i in 6:
         var b = game._make_button(panel,Vector2(7+102*i,30),Vector2(99,24),"",_clicked.bind(i))
@@ -586,7 +613,7 @@ func _clicked(i):
     select(buttons[i].get_meta("kind"))
 
 func _tab(i):
-    select([PARTS,INTERIOR,EQUIPMENT,ACTIONS][i][0])
+    select(TABS[i][0])
 
 func select(kind):
     selected = kind
@@ -598,9 +625,13 @@ func select(kind):
     flash_time = 0
     axis = -1
     constructing = false
-    var tab = 0 if kind in PARTS else (1 if kind in INTERIOR else (2 if kind in EQUIPMENT else 3))
-    var list = [PARTS,INTERIOR,EQUIPMENT,ACTIONS][tab]
-    for i in 4:
+    var tab = 0
+    for i in TABS.size():
+        if kind in TABS[i]:
+            tab = i
+            break
+    var list = TABS[tab]
+    for i in TABS.size():
         tab_buttons[i].modulate = Color("ffce79") if tab==i else Color("abaeaa")
     for i in buttons.size():
         var b = buttons[i]
@@ -611,6 +642,8 @@ func select(kind):
             b.set_meta("kind",id)
             b.modulate = Color("ffd481") if id==kind else Color("c4cbc6")
     line.text = "ЛКМ • поставить    R • поворот    Shift • ряд    ПКМ • выход"
+    if kind in FLOORS:
+        line.text = "ЛКМ • поставить    Shift • ряд    ПКМ • выход"
     if kind in FURNITURE and kind!="barricade":
         line.text = "ЛКМ • поставить    ПКМ • выход"
     if kind in ACTIONS:
@@ -674,7 +707,19 @@ func _process(delta):
     var mouse = get_viewport().get_mouse_position()
     if panel.get_global_rect().has_point(mouse):
         target = {}
-        detail.text = "Укажите место на земле • настил задаёт границы дома" if selected=="floor" else "Выбрано • "+TITLE.get(selected,game.BASE_BUILD_SHORT.get(selected,""))
+        var hover = selected
+        for button in buttons:
+            if button.visible and button.get_global_rect().has_point(mouse):
+                hover = button.get_meta("kind")
+                break
+        var hint = TITLE.get(hover,game.BASE_BUILD_SHORT.get(hover,""))
+        if hover in EXTRA:
+            hint += " • "+DESCRIPTION[hover]
+            if hover in ["signal","grille","steel_door"]:
+                hint += " • Крафт → Стройка"
+        elif hover=="floor":
+            hint += " • первая секция задаёт точку дома"
+        game._hud_set_fitted_text(detail,hint,8,6)
         overlay.queue_redraw()
         return
     var pointer = get_global_mouse_position()
@@ -693,7 +738,9 @@ func _process(delta):
     elif target.reason!="":
         parts.append(target.reason)
     elif target.missing:
-        parts.append("Не хватает материалов")
+        parts.append("Крафт → Стройка" if selected in ["grille","signal","steel_door"] else "Не хватает материалов")
+    elif selected in EXTRA:
+        parts.append(DESCRIPTION[selected])
     elif selected=="generator":
         parts.append("2 дрова • заряжает фонарь, привлекает заражённых")
     elif selected=="floor":
@@ -716,12 +763,13 @@ func _preview():
     var size = Vector2(46,46)
     if selected in FURNITURE or selected=="wood" or target.obj>=0:
         size = Vector2(28,24)
-    elif selected!="floor" and (selected in PARTS or edges.has(target.edge)):
+    elif selected not in FLOORS and (selected in PARTS or edges.has(target.edge)):
         size = Vector2(48,9) if target.edge.z==0 else Vector2(9,48)
     if selected in PARTS:
         ghost.position = target.pos
         ghost.kind = selected
-        ghost.rotation = PI/2 if selected!="floor" and target.edge.z==1 else 0.0
+        ghost.tier = START_LEVEL.get(selected,0)
+        ghost.rotation = PI/2 if selected not in FLOORS and target.edge.z==1 else 0.0
         ghost.modulate = Color(tone,0.76)
         ghost.queue_redraw()
         ghost.show()
