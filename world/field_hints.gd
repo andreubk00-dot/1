@@ -348,6 +348,8 @@ func _check_hints() -> void:
     # 1.40: the backpack's own workshop
     if game.has_method("_inventory_count") and game._inventory_count("cloth") >= 2:
         hint("craft", "{craft} — крафт руками: бинт из двух тканей, шина, простое снаряжение. Сложное — на верстаке; свой можно поставить дома ({base_build}).")
+    if near != null and near.get_meta("interaction_type", "") == "workbench":
+        hint("prep", "Перед вылазкой соберите на верстаке респиратор. В рюкзаке он смягчает действие газа и облака носителя.")
     _items_seen = items
     for e in get_tree().get_nodes_in_group("infected"):
         if is_instance_valid(e) and e.global_position.distance_to(game.player.global_position) < 260.0:

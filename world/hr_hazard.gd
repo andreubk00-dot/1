@@ -41,7 +41,7 @@ var _stepped_over = false
 var _hint_sent = false
 
 const TIPS = {
-	"gas": "Зелёный туман отнимает силы и заражает открытые раны. Обойдите облако.",
+	"gas": "Обойдите газ. Респиратор с верстака снижает урон, но не защищает открытые раны.",
 	"tripwire": "{crouch} — крадитесь, чтобы перешагнуть растяжку или безопасно снять её у стойки.",
 	"alarm": "Красный огонёк — датчик. Подкрадитесь ({crouch}) и отключите его с края зоны ({interact}).",
 	"steam": "После шипения из решётки бьёт пар. Дождитесь конца выброса и проходите."
@@ -171,13 +171,14 @@ func _tick_gas(delta: float, pp: Vector2) -> void:
 		_cd = 2.0
 	if d > radius or not _hurtable():
 		return
-	game.health = max(0.0, game.health - GAS_DPS * delta)
-	game.stamina = max(0.0, game.stamina - GAS_STAMINA * delta)
+	var exposure = delta * game._inhalation_multiplier()
+	game.health = max(0.0, game.health - GAS_DPS * exposure)
+	game.stamina = max(0.0, game.stamina - GAS_STAMINA * exposure)
 	if game.bleeding:
 		game.wound_contamination = clamp(game.wound_contamination + 3.5 * delta, 0.0, 100.0)
 	game.modern_survivor_hit_time = max(game.modern_survivor_hit_time, 0.08)
 	if int(_t * 2.0) != int((_t - delta) * 2.0):
-		game._set_survival_feedback("ЗАРАЖЁННЫЙ ГАЗ — НЕ ДЫШИ, УХОДИ", 1.0)
+		game._set_survival_feedback("РЕСПИРАТОР • ВЫЙДИТЕ ИЗ ГАЗА" if exposure < delta else "ЗАРАЖЁННЫЙ ГАЗ — НЕ ДЫШИ, УХОДИ", 1.0)
 
 func _segment_distance(p: Vector2) -> float:
 	var a = global_position + Vector2(0, -2)
@@ -331,6 +332,8 @@ func interaction_label() -> String:
 	if kind == "tripwire":
 		if _fuse >= 0.0:
 			return "ОТОЙДИТЕ!"
+		if game._inventory_count("tool_kit") > 0:
+			return "СНЯТЬ • ИНСТРУМЕНТЫ"
 		return "СНЯТЬ РАСТЯЖКУ" if game.is_crouching else "СНЯТЬ • РИСК 35% • ПРИСЯДЬТЕ"
 	if _siren_left > 0.0:
 		return "ТРЕВОГА"
@@ -342,7 +345,7 @@ func disarm() -> void:
 	if kind == "tripwire":
 		if _fuse >= 0.0:
 			return
-		if not game.is_crouching and randf() < 0.35:
+		if not game.is_crouching and game._inventory_count("tool_kit") == 0 and randf() < 0.35:
 			# a clumsy hand on a taut wire
 			_pull_pin()
 			return

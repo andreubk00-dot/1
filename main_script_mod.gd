@@ -1407,7 +1407,7 @@ func _run_static_self_tests():
         var inventory_art_def = item_defs.get(str(inventory_art_id),{})
         var uses_procedural_strategic_icon = str(inventory_art_def.get("category","")) == "strategic"
         _record_test(
-            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon,
+            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id == "respirator",
             "Предмет без точной inventory-модели или разрешённой procedural-модели: %s" % inventory_art_id
         )
         if uses_procedural_strategic_icon:
@@ -5139,7 +5139,8 @@ func _fallback_items():
         "wire":{"name":"Провод","short":"ПРОВ","w":1,"h":1,"stack":20,"weight":0.12,"category":"material","use":"","color":"#b06a3a","hint":"Медный провод. Для электрики: фонарь, обогрев."},
         "alcohol":{"name":"Спирт","short":"СПИРТ","w":1,"h":2,"stack":5,"weight":0.40,"category":"material","use":"","color":"#c9d6d0","hint":"Медицинский спирт: антисептик и стерильные повязки."},
         "gunpowder":{"name":"Порох","short":"ПОРОХ","w":1,"h":1,"stack":10,"weight":0.20,"category":"material","use":"","color":"#4a4a40","hint":"Охотничий порох. Со схемой и инструментами — патроны."},
-        "tool_kit":{"name":"Набор инструментов","short":"ИНСТР","w":2,"h":1,"stack":1,"weight":1.60,"category":"tool","use":"","color":"#9b3b2e","hint":"Не расходуется. Нужен для сложной работы на верстаке."},
+        "respirator":{"name":"Респиратор","short":"РЕСП","w":2,"h":1,"stack":1,"weight":0.45,"category":"tool","use":"","color":"#87978a","hint":"В рюкзаке снижает урон и потерю сил от газа и облака носителя на 75%. Раны не защищает."},
+        "tool_kit":{"name":"Набор инструментов","short":"ИНСТР","w":2,"h":1,"stack":1,"weight":1.60,"category":"tool","use":"","color":"#9b3b2e","hint":"Для верстака и безопасного снятия растяжек стоя. Не расходуется."},
         "sch_gunsmith":{"name":"Записи оружейника","short":"СХЕМА","w":1,"h":1,"stack":1,"weight":0.10,"category":"schematic","use":"learn_schematic","teaches":"gunsmith","color":"#6f6a52"},
         "sch_tailor":{"name":"Выкройки снаряжения","short":"СХЕМА","w":1,"h":1,"stack":1,"weight":0.10,"category":"schematic","use":"learn_schematic","teaches":"tailor","color":"#6f6a52"},
         "sch_medic":{"name":"Справочник фельдшера","short":"СХЕМА","w":1,"h":1,"stack":1,"weight":0.10,"category":"schematic","use":"learn_schematic","teaches":"medic","color":"#6f6a52"},
@@ -5745,6 +5746,7 @@ func _fallback_recipes():
     _recipe(r,"bedroll","Походный спальник","СНАРЯЖЕНИЕ","bench",{"cloth":5,"tape":2},"bedroll",1,[],"tailor")
     # tools and utility
     _recipe(r,"repair_kit","Ремкомплект","ИНСТРУМЕНТЫ","bench",{"scrap":2,"tape":1},"repair_kit")
+    _recipe(r,"respirator","Респиратор","СНАРЯЖЕНИЕ","bench",{"cloth":3,"wire":1,"tape":1},"respirator")
     _recipe(r,"water_filter","Походный фильтр","ИНСТРУМЕНТЫ","bench",{"cloth":1,"scrap":1,"tape":1},"water_filter")
     _recipe(r,"canteen","Полевая фляга","ИНСТРУМЕНТЫ","bench",{"scrap":2,"cloth":1},"canteen",1,["tool_kit"])
     _recipe(r,"tool_kit","Набор инструментов","ИНСТРУМЕНТЫ","bench",{"scrap":4,"nails":2,"tape":1},"tool_kit",1,[],"tech")
@@ -9450,6 +9452,9 @@ func _carrier_cloud_path_clear(origin:Vector2) -> bool:
     query.exclude = [player.get_rid()]
     return get_world_2d().direct_space_state.intersect_ray(query).is_empty()
 
+func _inhalation_multiplier() -> float:
+    return 0.25 if _inventory_count("respirator") > 0 else 1.0
+
 func _update_infected_death_hazards(delta:float) -> void:
     var step = max(0.0,float(delta))
     for cloud in get_tree().get_nodes_in_group("infected_death_hazard"):
@@ -9496,8 +9501,9 @@ func _update_infected_death_hazards(delta:float) -> void:
         if not _carrier_cloud_path_clear(cloud.global_position):
             continue
 
-        health = max(0.0,health - max(0.0,float(cloud.get_meta("cloud_damage_per_sec",1.8))) * step)
-        stamina = max(0.0,stamina - max(0.0,float(cloud.get_meta("cloud_stamina_per_sec",6.0))) * step)
+        var exposure = step * _inhalation_multiplier()
+        health = max(0.0,health - max(0.0,float(cloud.get_meta("cloud_damage_per_sec",1.8))) * exposure)
+        stamina = max(0.0,stamina - max(0.0,float(cloud.get_meta("cloud_stamina_per_sec",6.0))) * exposure)
         if bleeding:
             wound_contamination = clamp(
                 wound_contamination + max(0.0,float(cloud.get_meta("cloud_contamination_per_sec",4.0))) * step,
@@ -9505,7 +9511,7 @@ func _update_infected_death_hazards(delta:float) -> void:
             )
         modern_survivor_hit_time = max(modern_survivor_hit_time,min(0.12,modern_survivor_hit_duration))
         if feedback_cd <= 0.0:
-            _set_survival_feedback("ОБЛАКО НОСИТЕЛЯ — ОТОЙДИ ОТ ТЕЛА",1.0)
+            _set_survival_feedback("РЕСПИРАТОР • ОТОЙДИТЕ ОТ ТЕЛА" if exposure < step else "ОБЛАКО НОСИТЕЛЯ — ОТОЙДИ ОТ ТЕЛА",1.0)
             cloud.set_meta("feedback_cd",0.8)
 
 func _infected_update_special_action(enemy,state:String,sees_player:bool,dist:float,delta:float) -> bool:
@@ -16554,6 +16560,21 @@ func _img_circle(img,cx,cy,r,color):
 
 func _make_item_icon(id):
     if item_icon_cache.has(id):
+        return item_icon_cache[id]
+
+    if id == "respirator":
+        # Twin amber cartridges and a rubber facepiece, mirrored on the centre seam.
+        var mask = Image.create(32,16,false,Image.FORMAT_RGBA8)
+        var palette = {"#":"1b2326","s":"596460","h":"adb7a2","g":"74877d","a":"d39943","b":"875128"}
+        var rows = ["          ######","       ###shhhhg","   ####ss#hggggg","  #ss## #hgggsss"," #s#    #ggss###"," #s# ###sggs#hhh"," #s##haa#gs#s###"," #s#haaa#gs#s#ss","  #haabb#gs#s###","  #aab#s#ggs#sss","  #ab#ss#sggs###","   ##ss##ssggggg","     ##  ##ssggg","           ##sss","             ###"]
+        for y in rows.size():
+            for x in rows[y].length():
+                var ch = rows[y][x]
+                if ch != " ":
+                    var ink = Color(palette[ch])
+                    mask.set_pixel(x,y,ink)
+                    mask.set_pixel(31-x,y,ink)
+        item_icon_cache[id] = ImageTexture.create_from_image(mask)
         return item_icon_cache[id]
 
     if melee_icon_regions.has(id):
