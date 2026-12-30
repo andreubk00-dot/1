@@ -113,7 +113,7 @@ func run():
     build(alarm,"repair")
     check(h.edges[signal_key].hp==100,"repair")
     for kind in h.FURNITURE:
-        var p=mid+Vector2(48,0) if kind!="rain_collector" else mid+Vector2(0,96)
+        var p=mid+Vector2(48,0) if kind not in ["rain_collector","garden","greenhouse","tank"] else mid+Vector2(0,96)
         for id in g._base_build_costs(kind):
             give(id,g._base_build_costs(kind)[id])
         h.select(kind)

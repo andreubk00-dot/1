@@ -22,9 +22,10 @@ const DESCRIPTION = {
     "masonry":"Кирпичная стена • 900 прочности"}
 const INTERIOR = ["stash","locker","cot","table","chair","lamp"]
 const EQUIPMENT = ["workbench","generator","heater","campfire","rain_collector","barricade"]
-const FURNITURE = INTERIOR + EQUIPMENT
+const Farm = preload("res://world/farm.gd")
+const FURNITURE = INTERIOR + EQUIPMENT + Farm.TYPES
 const ACTIONS = ["wood","repair","upgrade","remove"]
-const TABS = [FRAME,INTERIOR,EQUIPMENT,ACTIONS,EXTRA]
+const TABS = [FRAME,INTERIOR,EQUIPMENT,ACTIONS,EXTRA,Farm.TYPES]
 const TITLE = {"paving":"Мостовая","palisade":"Частокол","signal":"Сигн. забор","steel_door":"Стальн. дверь","grille":"Окно с решёткой","masonry":"Кладка",
     "floor":"Настил","wall":"Стена","window":"Окно","door":"Дверь","fence":"Забор","gate":"Ворота",
     "wood":"Рубка","repair":"Ремонт","upgrade":"Усилить","remove":"Разбор"}
@@ -357,6 +358,9 @@ func _reason(t):
             return "Завершите вылазку"
         if floors.has(c):
             return "Здесь уже есть настил"
+        for rec in game.base_objects:
+            if rec.kind in Farm.BEDS and cell(Vector2(rec.x,rec.y))==c:
+                return "Сначала уберите посадки"
         var adjacent = floors.is_empty()
         for d in DIR:
             adjacent = adjacent or floors.has(c+d)
@@ -594,12 +598,12 @@ func _make_ui():
     style.set_border_width_all(1)
     panel.add_theme_stylebox_override("panel",style)
     for i in TABS.size():
-        var b = game._make_button(panel,Vector2(7+i*56,5),Vector2(54,19),["КАРКАС","МЕБЕЛЬ","ТЕХНИКА","РАБОТЫ","ДВОР"][i],_tab.bind(i))
+        var b = game._make_button(panel,Vector2(7+i*50,5),Vector2(49,19),["КАРКАС","МЕБЕЛЬ","ТЕХНИКА","РАБОТЫ","ДВОР","ФЕРМА"][i],_tab.bind(i))
         b.focus_mode = Control.FOCUS_NONE
         tab_buttons.append(b)
     var x = game._make_button(panel,Vector2(591,5),Vector2(26,19),"×",game._close_base_build)
     x.focus_mode = Control.FOCUS_NONE
-    line = game._hud_make_label(panel,Vector2(290,9),Vector2(294,12),"",7,Color("d9d3bb"))
+    line = game._hud_make_label(panel,Vector2(311,9),Vector2(276,12),"",7,Color("d9d3bb"))
     detail = game._hud_make_label(panel,Vector2(10,62),Vector2(603,18),"",8,Color("dcc493"))
     for i in 6:
         var b = game._make_button(panel,Vector2(7+102*i,30),Vector2(99,24),"",_clicked.bind(i))
@@ -619,7 +623,11 @@ func select(kind):
     selected = kind
     for child in prop_preview.get_children():
         child.free()
-    if kind in FURNITURE:
+    if kind in Farm.TYPES or kind=="generator":
+        var art = Farm.new()
+        art.kind = kind
+        prop_preview.add_child(art)
+    elif kind in FURNITURE:
         var texture = {"table":"dining_table","stash":"crate","lamp":"base_lamp","cot":"old_mattress"}.get(kind,kind)
         game._world_prop_sprite(texture,prop_preview,Vector2(0,-3),0,0.7)
     flash_time = 0
@@ -641,7 +649,7 @@ func select(kind):
             b.text = TITLE.get(id,game.BASE_BUILD_SHORT.get(id,"")).to_upper()
             b.set_meta("kind",id)
             b.modulate = Color("ffd481") if id==kind else Color("c4cbc6")
-    line.text = "ЛКМ • поставить    R • поворот    Shift • ряд    ПКМ • выход"
+    line.text = "ЛКМ • поставить   R • поворот   Shift • ряд   ПКМ • выход"
     if kind in FLOORS:
         line.text = "ЛКМ • поставить    Shift • ряд    ПКМ • выход"
     if kind in FURNITURE and kind!="barricade":
@@ -713,7 +721,9 @@ func _process(delta):
                 hover = button.get_meta("kind")
                 break
         var hint = TITLE.get(hover,game.BASE_BUILD_SHORT.get(hover,""))
-        if hover in EXTRA:
+        if hover in Farm.TYPES:
+            hint += " • "+Farm.HINT[hover]
+        elif hover in EXTRA:
             hint += " • "+DESCRIPTION[hover]
             if hover in ["signal","grille","steel_door"]:
                 hint += " • Крафт → Стройка"
@@ -739,10 +749,12 @@ func _process(delta):
         parts.append(target.reason)
     elif target.missing:
         parts.append("Крафт → Стройка" if selected in ["grille","signal","steel_door"] else "Не хватает материалов")
+    elif selected in Farm.TYPES:
+        parts.append(Farm.HINT[selected])
     elif selected in EXTRA:
         parts.append(DESCRIPTION[selected])
     elif selected=="generator":
-        parts.append("2 дрова • заряжает фонарь, привлекает заражённых")
+        parts.append("Печь, теплица, фонарь • шум привлекает заражённых")
     elif selected=="floor":
         parts.append("Замкните стены с дверью для крыши")
     game._hud_set_fitted_text(detail,"   •   ".join(parts),8,6)

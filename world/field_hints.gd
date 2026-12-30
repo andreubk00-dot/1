@@ -352,6 +352,8 @@ func _check_hints() -> void:
         hint("homestead", "{base_build} — свой дом. На поляне начните с настила. Дрова можно собрать у дерева через «Работы → Рубка».")
     if game._has_home() and game.homestead!=null and game.homestead.rooms.is_empty():
         hint("enclose", "Поставьте стены и дверь по краям настила. Когда комната замкнётся, появится крыша.")
+    if game._has_home() and not seen.has("sowing") and game._inventory_count("herbs")>0:
+        hint("sowing", "{craft} → Хозяйство — получите семена из трав. Поставьте грядку на земле через {base_build} → Ферма. Для посева нужна вода.")
     if near != null and near.get_meta("interaction_type", "") == "workbench":
         hint("prep", "Перед вылазкой соберите на верстаке респиратор. В рюкзаке он смягчает действие газа и облака носителя.")
     if not seen.has("glass") and game.snow_cover <= 0.35 and not game._high_risk_floor_active():

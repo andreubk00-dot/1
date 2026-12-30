@@ -748,6 +748,7 @@ var base_object_nodes = {}
 var base_build_open = false
 var base_build_panel = null
 var base_build_status = null
+const Farm = preload("res://world/farm.gd")
 const Homestead = preload("res://world/homestead.gd")
 var homestead = null
 var land_data = {}
@@ -1407,7 +1408,7 @@ func _run_static_self_tests():
         var inventory_art_def = item_defs.get(str(inventory_art_id),{})
         var uses_procedural_strategic_icon = str(inventory_art_def.get("category","")) == "strategic"
         _record_test(
-            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id in ["respirator","brick","hinges","bars","chime"],
+            inventory_icon_regions.has(str(inventory_art_id)) or melee_icon_regions.has(str(inventory_art_id)) or uses_procedural_strategic_icon or inventory_art_id in ["respirator","brick","hinges","bars","chime","seeds","vegetables","smoked","stew"],
             "Предмет без точной inventory-модели или разрешённой procedural-модели: %s" % inventory_art_id
         )
         if uses_procedural_strategic_icon:
@@ -5082,6 +5083,10 @@ func _fallback_items():
         "antiseptic":{"name":"Антисептик","short":"АНТИС","w":1,"h":2,"stack":6,"weight":0.28,"category":"medical","use":"antiseptic","color":"#5d879d"},
         "painkillers":{"name":"Обезболивающее","short":"БОЛЬ","w":1,"h":1,"stack":10,"weight":0.05,"category":"medical","use":"painkillers","rig_quick":true,"color":"#8f9693"},
         "antibiotics":{"name":"Антибиотики","short":"АНТИБ","w":1,"h":1,"stack":10,"weight":0.05,"category":"medical","use":"antibiotics","rig_quick":true,"color":"#a8ad9d"},
+        "seeds":{"name": "Семена", "short": "СЕМ", "w": 1, "h": 1, "stack": 20, "weight": 0.03, "category": "material", "use": "", "color": "#b7aa65", "hint": "Для грядки или теплицы. Нужна вода."},
+        "vegetables":{"name": "Овощи", "short": "ОВОЩ", "w": 1, "h": 1, "stack": 20, "weight": 0.22, "category": "food", "use": "vegetables", "color": "#db8d49", "hint": "Можно съесть, закоптить или приготовить рагу в печи."},
+        "smoked":{"name": "Копчёные овощи", "short": "КОПЧ", "w": 1, "h": 1, "stack": 20, "weight": 0.2, "category": "food", "use": "smoked", "color": "#a36839", "hint": "Лёгкая еда для вылазки. Немного усиливает жажду."},
+        "stew":{"name": "Овощное рагу", "short": "РАГУ", "w": 1, "h": 1, "stack": 20, "weight": 0.45, "category": "food", "use": "stew", "color": "#c87a47", "hint": "Сытное блюдо из печи. Улучшает восстановление на пять минут."},
         "hinges":{"name":"Петли","short":"ПЕТЛ","w":1,"h":1,"stack":8,"weight":0.55,"category":"material","use":"","color":"#9d9682","hint":"Для стальной двери. Строительство → Двор."},
         "bars":{"name":"Решётка","short":"РЕШ","w":1,"h":1,"stack":4,"weight":1.8,"category":"material","use":"","color":"#819699","hint":"Для укреплённого окна. Строительство → Двор."},
         "chime":{"name":"Подвеска","short":"ЗВОН","w":1,"h":1,"stack":8,"weight":0.35,"category":"material","use":"","color":"#c89a56","hint":"Для сигнального забора. Звенит при ударе и выдаёт направление атаки."},
@@ -5653,7 +5658,7 @@ func _fallback_loot():
 # workbench - the start yard's, an industrial yard's, a site's or one built at
 # home), with what (tools: not used up), from what knowledge (schematic: found
 # in the world and read; basic recipes need none), and under which heading.
-const CRAFT_GROUPS = ["МЕДИЦИНА","СТРОЙКА","СНАРЯЖЕНИЕ","ИНСТРУМЕНТЫ","ОРУЖИЕ","ПАТРОНЫ"]
+const CRAFT_GROUPS = ["МЕДИЦИНА","СТРОЙКА","ХОЗЯЙСТВО","СНАРЯЖЕНИЕ","ИНСТРУМЕНТЫ","ОРУЖИЕ","ПАТРОНЫ"]
 const SCHEMATIC_NAMES = {"gunsmith":"Записи оружейника","tailor":"Выкройки снаряжения","medic":"Справочник фельдшера","tech":"Схемы техника","reload":"Справочник снаряжения патронов"}
 const SCHEMATIC_ITEMS = {"gunsmith":"sch_gunsmith","tailor":"sch_tailor","medic":"sch_medic","tech":"sch_tech","reload":"sch_reload"}
 
@@ -5704,6 +5709,8 @@ func _fallback_recipes():
     _recipe(r,"antiseptic","Антисептик из спирта","МЕДИЦИНА","hand",{"alcohol":1},"antiseptic")
     _recipe(r,"sterile_from_alcohol","Стерильная повязка (спирт)","МЕДИЦИНА","hand",{"bandage":1,"alcohol":1},"sterile_bandage",1,[],"medic")
     _recipe(r,"trauma_kit","Травматологический набор","МЕДИЦИНА","bench",{"sterile_bandage":2,"splint":1,"antiseptic":1,"tape":1},"trauma_kit",1,[],"medic")
+    _recipe(r,"sow_seeds","Семена из трав (2 шт.)","ХОЗЯЙСТВО","hand",{"herbs":1},"seeds",2)
+    _recipe(r,"save_seeds","Семена из овощей (3 шт.)","ХОЗЯЙСТВО","hand",{"vegetables":1},"seeds",3)
     _recipe(r,"fasteners","Крепёж (3 шт.)","СТРОЙКА","bench",{"scrap":1},"nails",3)
     _recipe(r,"draw_wire","Провод (2 шт.)","СТРОЙКА","bench",{"scrap":1},"wire",2,["tool_kit"])
     _recipe(r,"hinges","Петли для стальной двери","СТРОЙКА","bench",{"scrap":2,"nails":2},"hinges")
@@ -14114,6 +14121,8 @@ func _home_infrastructure_text():
         var kind = str(rec.get("kind",""))
         var pos = Vector2(float(rec.get("x",0.0)),float(rec.get("y",0.0)))
         var belongs = rect.has_point(pos) and (homestead==null or homestead.floors.has(homestead.cell(pos)))
+        if kind in Farm.TYPES and homestead!=null:
+            belongs = homestead._near_floor(pos)
         if not belongs and kind in ["campfire","rain_collector"]:
             belongs = rect.grow(64.0).has_point(pos) and not _position_is_sheltered(pos)
         if not belongs:
@@ -14125,6 +14134,8 @@ func _home_infrastructure_text():
                 broken_barricades += 1
             elif barrier_condition < BARRICADE_MAX_CONDITION - 0.1:
                 damaged_barricades += 1
+        if kind=="tank":
+            raw_water+=rec.stored_water
         if kind == "rain_collector":
             raw_water += clamp(float(rec.get("stored_water",0.0)),0.0,_rain_collector_capacity())
         if kind in ["heater","campfire"] and bool(rec.get("on",false)) and float(rec.get("fuel",0.0)) > 0.0:
@@ -14161,6 +14172,8 @@ func _home_infrastructure_text():
         "Окна: %d • укреплено %d • повреждено %d • проломлено %d" % [home_windows,reinforced_windows,damaged_windows,broken_windows],
         "Горят: %d • самый долгий ~%d мин" % [active_heat,int(longest_heat)],
         "Дождесборники рядом: %d • сырая вода: %.1f" % [int(counts.get("rain_collector",0)),raw_water]]
+    if counts.has("tank") or counts.has("garden") or counts.has("greenhouse"):
+        lines.append("Баки: %d • грядки: %d • теплицы: %d" % [counts.get("tank",0),counts.get("garden",0),counts.get("greenhouse",0)])
     if loaded_chunks.has(_home_chunk()) or _at_home():
         lines.append("Верстаки в здании: %d" % benches)
     else:
@@ -14208,7 +14221,7 @@ func _home_unloadable_item(id:String) -> bool:
     var category = str(item_defs[id].get("category",""))
     if category in ["material","mod"]:
         return true
-    return id in ["grain","herbs","dirty_water"]
+    return id in ["grain","herbs","dirty_water","vegetables"]
 
 func _home_unloadable_count() -> int:
     var total = 0
@@ -16529,6 +16542,22 @@ func _make_item_icon(id):
     if item_icon_cache.has(id):
         return item_icon_cache[id]
 
+    if id=="seeds" or id in Farm.FOOD:
+        var img = Image.create(18,18,false,Image.FORMAT_RGBA8)
+        if id=="seeds":
+            img.fill_rect(Rect2i(3,2,12,14),Color("bf995f"))
+            img.fill_rect(Rect2i(3,4,12,2),Color("715939"))
+            for x in [5,8,11]:
+                img.fill_rect(Rect2i(x,10-x%3,2,4),Color("5c7334"))
+        else:
+            for x in [3,7,11]:
+                img.fill_rect(Rect2i(x,6+x%3,4,8),Color("a35933" if id=="smoked" else "ef913b"))
+                img.fill_rect(Rect2i(x,3+x%3,3,4),Color("756546" if id=="smoked" else "78a54e"))
+            if id=="stew":
+                img.fill_rect(Rect2i(1,9,16,2),Color("e3e1cf"))
+                img.fill_rect(Rect2i(3,11,12,5),Color("678b98"))
+        item_icon_cache[id] = ImageTexture.create_from_image(img)
+        return item_icon_cache[id]
     if id in ["hinges","bars","chime"]:
         var part = Image.create(18,18,false,Image.FORMAT_RGBA8)
         var steel = Color("98afb2")
@@ -20232,6 +20261,13 @@ func _use_selected_inventory():
         ):
             return
 
+    elif use_type in Farm.FOOD:
+        hunger = minf(100,hunger+Farm.FOOD[use_type][0])
+        thirst = clampf(thirst+Farm.FOOD[use_type][1],0,100)
+        if use_type=="stew":
+            well_fed_time=maxf(well_fed_time,300)
+        _consume_entry_at(selected_inventory_index,1)
+        _set_survival_feedback("Вы съели • "+item_defs[id].name)
     elif use_type == "hot_meal":
         hunger = min(100.0,hunger + 52.0)
         thirst = min(100.0,thirst + 7.0)
@@ -20292,7 +20328,7 @@ func _use_selected_inventory():
 
 const USE_SFX = {
     "water":"drink","water_container":"drink","dirty_water":"drink","herbal_tea":"drink",
-    "food":"eat","hot_meal":"eat","emergency_ration":"eat",
+    "vegetables":"eat","smoked":"eat","stew":"eat","food":"eat","hot_meal":"eat","emergency_ration":"eat",
     "bandage":"bandage","sterile_bandage":"bandage","trauma_kit":"bandage","antiseptic":"bandage","splint":"bandage",
     "antibiotics":"bag_rummage","painkillers":"bag_rummage","gear":"bag_rummage","bedroll":"bag_rummage",
 }
@@ -20551,6 +20587,8 @@ func _update_interaction_prompt():
         var story_id = str(target.get_meta("story_id",""))
         var story_action = "ПЕРЕЧИТАТЬ" if WorldChronicle.story_seen(faction_state,story_id) else "ЧИТАТЬ"
         interaction_label.text = "%s  •  %s" % [story_action,name.to_upper()]
+    elif type == "base_farm":
+        interaction_label.text = Farm.prompt(self,_base_record(target.get_meta("base_id")))
     elif type == "base_generator":
         var unit = _base_record(int(target.get_meta("base_id")))
         interaction_label.text = "ВЫКЛ • ЗАРЯД %d%%" % int(flashlight_battery) if unit.on else ("ВКЛ • ЗАРЯДИТЬ ФОНАРЬ" if unit.fuel>0 else "ГЕНЕРАТОР • 2 ДРОВ")
@@ -20780,6 +20818,8 @@ func _interact():
             world_scenes.interact(target)
     elif type == "dog":
         target.care()
+    elif type == "base_farm":
+        Farm.use(self,target)
     elif type == "base_generator":
         var unit = _base_record(int(target.get_meta("base_id")))
         if not unit.on and unit.fuel<=0:
@@ -20790,7 +20830,7 @@ func _interact():
             unit.fuel = 60.0
         unit.on = not unit.on
         _refresh_base_object_node(unit.id)
-        _set_survival_feedback("Генератор шумит • наденьте фонарь и оставайтесь рядом" if unit.on else "Генератор остановлен",2.5)
+        _set_survival_feedback("Ток • печь и теплица в 3 клетках, фонарь рядом" if unit.on else "Генератор остановлен",2.5)
     elif type == "base_heater":
         _toggle_base_heater(target)
     elif type == "base_campfire":
@@ -36814,6 +36854,8 @@ func _update_exterior_atmosphere(delta):
         light.energy = base_energy * (0.12 + night * 0.88)
 
 func _base_build_costs(kind):
+    if kind in Farm.COST:
+        return Farm.COST[kind]
     if kind == "generator":
         return {"scrap":5,"wire":2,"nails":2}
     if kind == "locker":
@@ -36841,6 +36883,8 @@ func _base_build_costs(kind):
     return {}
 
 func _base_object_name(kind):
+    if kind in Farm.TYPES:
+        return BASE_BUILD_SHORT[kind]
     if kind in ["generator","locker","table","chair"]:
         return BASE_BUILD_SHORT[kind]
     if kind == "workbench":
@@ -36913,8 +36957,10 @@ func _sanitize_base_objects():
         rec["stored_water"] = clamp(
             float(rec.get("stored_water",0.0)),
             0.0,
-            _rain_collector_capacity()
+            Farm.CAPACITY if kind=="tank" else _rain_collector_capacity()
         )
+        if kind in Farm.DURATION and rec.has("minutes"):
+            rec.minutes=clampf(float(rec.minutes),0,Farm.DURATION[kind])
         if kind == "barricade":
             # Old saves had no durability field; they migrate as intact.
             rec["condition"] = clamp(
@@ -37034,7 +37080,14 @@ func _base_build_block_reason(kind):
     if homestead!=null and kind=="barricade":
         aim_direction = Vector2.DOWN if homestead.axis==1 else Vector2.RIGHT
     var target_sheltered = _position_is_sheltered(pos)
-    if kind == "rain_collector":
+    if kind in Farm.TYPES:
+        if homestead==null or not homestead._near_floor(pos):
+            return "Постройте рядом с базой"
+        if kind in Farm.BEDS and homestead.floors.has(homestead.cell(pos)):
+            return "Нужна земля рядом с настилом"
+        if kind in ["garden","greenhouse","tank"] and target_sheltered:
+            return "Поставьте под открытым небом"
+    elif kind == "rain_collector":
         if target_sheltered:
             return "Дождесборник нужно ставить снаружи, под открытым небом."
     elif kind != "campfire" and homestead != null:
@@ -37049,7 +37102,7 @@ func _base_build_block_reason(kind):
             return "Выберите место рядом с собой"
         if not homestead._hits(pos,Vector2(24,22),15).is_empty():
             return "Место занято"
-        if kind in ["campfire","rain_collector"] and not homestead.floors.has(homestead.cell(pos)):
+        if (kind in Farm.TYPES or kind in ["campfire","rain_collector"]) and not homestead.floors.has(homestead.cell(pos)):
             var terrain = homestead._terrain(pos,Vector2(12,12))
             if terrain!="":
                 return terrain
@@ -37118,7 +37171,16 @@ func _spawn_base_object(rec):
     node.add_to_group("base_objects")
     base_root.add_child(node)
 
-    if kind in ["stash","locker"]:
+    if kind in Farm.TYPES:
+        node.add_to_group("interactable")
+        node.set_meta("interaction_type","base_farm")
+        node.set_meta("display_name",BASE_BUILD_SHORT[kind])
+        node.set_meta("interaction_footprint",Rect2(-13,-10,26,20))
+        var art = Farm.new()
+        art.name = "FarmArt"
+        art.kind = kind
+        node.add_child(art)
+    elif kind in ["stash","locker"]:
         var key = "base_stash_%d" % base_id
         if not container_states.has(key):
             container_states[key] = {
@@ -37141,7 +37203,9 @@ func _spawn_base_object(rec):
     elif kind in ["chair","table"]:
         _world_prop_sprite("chair" if kind=="chair" else "dining_table",node,Vector2(0,-3),0,0.64)
     elif kind=="generator":
-        _world_prop_sprite("generator",node,Vector2(0,-5),0,0.6)
+        var generator_art = Farm.new()
+        generator_art.kind = kind
+        node.add_child(generator_art)
         node.add_to_group("interactable")
         node.set_meta("interaction_type","base_generator")
         node.set_meta("display_name","Генератор")
@@ -37277,7 +37341,9 @@ func _refresh_base_object_node(base_id):
     var kind = str(rec.get("kind",""))
     var light = node.get_node_or_null("Light")
 
-    if kind=="generator":
+    if kind in Farm.TYPES:
+        Farm.update_art(self,rec)
+    elif kind=="generator":
         var running = rec.on and rec.fuel>0
         node.get_node("Running").visible = running
         var loop = node.get_node_or_null("EngineLoop")
@@ -37453,6 +37519,8 @@ func _deploy_bedroll():
 
 
 func _base_refund_for(kind):
+    if kind in Farm.TYPES:
+        return {"firewood":1} if kind in Farm.BEDS else {"scrap":1}
     if kind == "generator":
         return {"scrap":2,"wire":1}
     if kind in ["locker","chair","table"]:
@@ -37501,6 +37569,9 @@ func _dismantle_nearest_base_object(chosen = -1):
     var base_id = int(rec.get("id",-1))
     var kind = str(rec.get("kind",""))
 
+    if kind in Farm.TYPES and (rec.has("minutes") or rec.get("stored_water",0)>=1):
+        base_build_status.text = "Сначала дождитесь готовности и заберите содержимое"
+        return false
     if kind in ["stash","locker"]:
         var key = "base_stash_%d" % base_id
         if container_states.has(key):
@@ -37579,12 +37650,12 @@ func _collect_rainwater(node):
     var stored = clamp(
         float(rec.get("stored_water",0.0)),
         0.0,
-        _rain_collector_capacity()
+        Farm.CAPACITY if rec.kind=="tank" else _rain_collector_capacity()
     )
     var available = int(floor(stored))
 
     if available <= 0:
-        _set_survival_feedback("Дождесборник пока пуст",2.0)
+        _set_survival_feedback("Бак пока пуст • нужен дождь" if rec.kind=="tank" else "Дождесборник пока пуст",2.0)
         return
 
     var remaining = _grid_add(
@@ -37716,7 +37787,7 @@ func _player_near_active_base_lamp():
 func _update_base_system(delta):
     if base_objects.is_empty():
         return
-
+    Farm.advance(self,delta)
     for i in range(base_objects.size()):
         var rec = base_objects[i]
         var kind = str(rec.get("kind",""))
@@ -38264,7 +38335,7 @@ func _refresh_rest_ui():
 
 
 
-const BASE_BUILD_SHORT = {"generator":"ГЕНЕРАТОР","table":"СТОЛ","chair":"СТУЛ","locker":"ШКАФ","stash":"ЯЩИК","heater":"ОБОГРЕВ","lamp":"ЛАМПА","cot":"КРОВАТЬ","barricade":"БАРРИКАДА","campfire":"КОСТЁР","rain_collector":"ДОЖДЕСБОР","workbench":"ВЕРСТАК"}
+const BASE_BUILD_SHORT = {"garden":"ГРЯДКА","greenhouse":"ТЕПЛИЦА","oven":"ПЕЧЬ","tank":"БАК","smoker":"КОПТИЛЬНЯ","generator":"ГЕНЕРАТОР","table":"СТОЛ","chair":"СТУЛ","locker":"ШКАФ","stash":"ЯЩИК","heater":"ОБОГРЕВ","lamp":"ЛАМПА","cot":"КРОВАТЬ","barricade":"БАРРИКАДА","campfire":"КОСТЁР","rain_collector":"ДОЖДЕСБОР","workbench":"ВЕРСТАК"}
 
 func _open_base_build():
     if base_build_open:
