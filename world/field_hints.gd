@@ -350,6 +350,11 @@ func _check_hints() -> void:
         hint("craft", "{craft} — крафт руками: бинт из двух тканей, шина, простое снаряжение. Сложное — на верстаке; свой можно поставить дома ({base_build}).")
     if near != null and near.get_meta("interaction_type", "") == "workbench":
         hint("prep", "Перед вылазкой соберите на верстаке респиратор. В рюкзаке он смягчает действие газа и облака носителя.")
+    if not seen.has("glass") and game.snow_cover <= 0.35 and not game._high_risk_floor_active():
+        for mark in get_tree().get_nodes_in_group("road_glass"):
+            if mark.is_visible_in_tree() and mark.global_position.distance_to(game.player.global_position) < 105.0:
+                hint("glass", "Осколки у машин хрустят под ногами. Крадитесь ({crouch}), чтобы пройти тихо.")
+                break
     _items_seen = items
     for e in get_tree().get_nodes_in_group("infected"):
         if is_instance_valid(e) and e.global_position.distance_to(game.player.global_position) < 260.0:

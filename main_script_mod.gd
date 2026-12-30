@@ -8510,10 +8510,24 @@ func _play_infected_step(enemy):
 
 var _limp_step = false
 
+func _step_on_glass(feet:Vector2) -> bool:
+    if _high_risk_floor_active() or snow_cover > 0.35:
+        return false
+    for mark in get_tree().get_nodes_in_group("road_glass"):
+        if not mark.is_visible_in_tree() or mark.global_position.distance_squared_to(feet) > 400.0:
+            continue
+        if not is_crouching and Rect2(-16,-12,32,24).has_point(feet - mark.global_position):
+            _emit_ai_sound(feet,165.0,"glass",1.0)
+            sprint_noise_time = 0.48
+            _set_survival_feedback("ХРУСТ СТЕКЛА",0.9)
+            return true
+    return false
+
 func _play_footstep():
     if player == null:
         return
-    var surface = _footstep_surface()
+    var glass = _step_on_glass(player.global_position + Vector2(0,10))
+    var surface = "gravel" if glass else _footstep_surface()
     var n = int(STEP_TAKES.get(surface,1))
     var take = "step_%s_%d" % [surface,randi() % n + 1]
     if take == _last_step_take and n > 1:
@@ -8531,7 +8545,7 @@ func _play_footstep():
         volume = -11.5
     elif is_crouching:
         volume = -26.0
-    _play_world_sfx(take,volume,0.06)
+    _play_world_sfx(take,-7.0 if glass else volume,0.06)
 
 func _world_sfx_path(kind):
     if str(kind).begins_with("step_"):
@@ -9214,6 +9228,8 @@ func _sound_hearing_cap_multiplier(kind):
     return 0.90
 
 func _sound_suspicion_gain(kind):
+    if kind == "glass":
+        return 55.0
     if kind == "gunshot":
         return 92.0
     if kind == "sprint":
@@ -29667,6 +29683,7 @@ func _dress_car_wrecks(chunk,coord) -> void:
             gl.z_index = -1
             gl.set_meta("road_mark","glass")
             chunk.add_child(gl)
+            gl.add_to_group("road_glass")
 
 # 1.58: a tree never grows through a set piece. Trees are planted before
 # the yards, woodsheds and wrecks are laid out and only kept off buildings
